@@ -151,6 +151,45 @@ def main():
     for warning in quotation_data['warnings']:
         print(f'⚠️  WARNING: {warning}')
 
+    # ── aiCode 完整性（2026-11-17）：没有 aiCode 的行无法与官网核对，必须明确提示 ──
+    # 真实事故：某单把「POSTEL 电信产品认证」写成手工行（无 aiCode），流程缩成 4 步、办理时间空白、
+    # 所需资料只剩 4 条、交付只剩证书 —— 客户按单执行会漏测试环节和标签。
+    _qrf_name = (raw_quotation.get('_meta') or {}).get('query_result_file')
+    _codes_in_query = set()
+    if _qrf_name:
+        try:
+            _qp = os.path.join(os.path.dirname(os.path.abspath(args.data)), _qrf_name)
+            if os.path.exists(_qp):
+                with open(_qp, encoding='utf-8') as _fh:
+                    _codes_in_query = {str(x.get('服务编码')) for x in json.load(_fh).get('services') or []}
+        except Exception:
+            _codes_in_query = set()
+    _no_aicode, _bad_official = [], []
+    for svc in raw_quotation.get('services') or []:
+        if svc.get('ai_code'):
+            continue
+        _code = str(svc.get('code') or '').strip()
+        _label = f"{svc.get('code') or '（无编码）'}-{svc.get('name') or '（无服务名）'}"
+        # 本次查询结果里明明有这个编码、行上却没写 aiCode —— 这是"能用官网内容却没用"的情形，必须拦
+        if _code and _code in _codes_in_query:
+            _bad_official.append(_label)
+        elif _code.upper().startswith(('ID', 'CN', 'TH', 'EG', 'MY', 'VN')):
+            _no_aicode.append(_label + '  ⚠️ 有官网编码却缺 aiCode，且本单没有把该服务的官网内容取回来 → 请用 fetch_services.py 取 aiCode 后重建该行')
+        else:
+            _no_aicode.append(_label + '  （自定义行，非官网服务，请人工确认流程/所需资料/交付是否完整）')
+    if _no_aicode or _bad_official:
+        print('=' * 64)
+        print('⚠️  aiCode 检查：以下服务行没有 aiCode，无法与本次官网内容核对')
+        for x in _bad_official:
+            print(f'    ❌ {x} —— 这是官网服务（有编码），必须用 aiCode 出单，不能手写替代')
+        for x in _no_aicode:
+            print(f'    ⚠️  {x}')
+        print('=' * 64)
+    if _bad_official:
+        print('❌ 存在"官网服务但缺 aiCode"的行，已停止出单。请用 fetch_services.py 取回该服务的 aiCode 后重建。',
+              file=sys.stderr)
+        sys.exit(4)
+
     # ── 出单前强制核对（2026-10-21）：服务内容必须与「本次拉取的官网内容」逐条一致 ──
     # 注意：这一步放在 build 内部而不是只写进 SKILL.md，是为了让任何会话（即使上下文里是旧规则）
     # 都无法用过期或截断的内容出单。
