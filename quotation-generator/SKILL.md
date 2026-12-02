@@ -13,7 +13,7 @@ description: >
 
 以下四条横跨整个流程，没有单独的章节可依附；其余约束在各章节就地说明。
 
-- **客户可见单不出现汇率**：汇率只写入查询文件和 `_meta`，不得出现折算或兑换说明。
+- **客户可见单不出现汇率**：汇率只写入查询文件和 `_meta`，不得出现折算或兑换说明。需要给客户看原价时写进**各服务 `note`**（如「原报价 5,500 元/份」「原报价 3,500 埃镑/份」），**不要写顶层 `notes`**——validate 对 `notes` 有禁用词（汇率／折算／原币种／兑换），命中即 error 阻断出单。
 - **不改生成脚本**：执行报价任务不得修改 build/validate/verify/fetch；业务问题改数据或向用户确认。
 - **付款方式只提醒**：脚本只 warning 明显异常，不替用户决定付款条件。
 - **重复 aiCode 不累加**：相同 aiCode 默认去重，用户明确要求多一行时才新增独立行项。
@@ -52,8 +52,13 @@ python3 scripts/resolve_entity.py '请用德音人力报价'
 | 新建 | 用户提供 aiCode，工作区无 `quotation.json` | fetch → organize → validate → build → verify |
 | 修改 | 用户未提供 aiCode | 定位旧单 → 保留手改 → 修改数据 → validate → build → verify |
 | 追加 | 用户提供 aiCode 且已有 `quotation.json` | 定位旧单 → 保留手改 → fetch 新服务 → 合并 → validate → build → verify |
+| 换主体 | 用户说「改成 XX 公司签 / 印尼律所签」（服务与金额不变） | 复制 `quotation.json` 为 `quotation_<主体>.json` → 只改 `_meta.applicable_entity` → `--entity <新 key>` 重 build → 用新实体 verify → 新文件名带主体 |
+
+**换主体时的变与不变**：页眉、银行账户、`vat_rate` / 扣减项全部随 `entities.json` 里新主体的配置自动换（律所 SLF 同样是 11% VAT，别因为“律所”就以为不开发票）；服务行、数量、`price`、付款条件文字**一字不改**。主体换了就**另存新文件**（`报价单-<服务>-<新主体>-<币种>-<日期>.docx`），旧主体版留在原地不删，并在回复里说明两份的差别只有签约主体；客户名如果也变了（客户刚改口说“客户是另一家”），文件名额外带上客户简称（`…-PTANLUN-…`）并在回复里明确「上一版作废，以本版为准」——两份只差客户名的单同时在客户手上，发错的风险比改一次文件高得多。
 
 修改/追加时，在用户工作目录下查找 `quotation.json` 和同目录 `.docx`，列出候选让用户确认。找不到就要求路径，不从 sample 猜测。旧单保留细节见 [references/edit-existing-quotation.md](references/edit-existing-quotation.md)。
+
+**出印尼语版**：用户要「印尼文版／印尼语的」「弄一份印尼语的」时**不要重建文档**——先在中文成稿上跑完 validate → build → verify，再按 [references/indonesian-version.md](references/indonesian-version.md) 逐段映射翻译、改列宽、复核无残留中文。
 
 ## 查询服务（新建/追加）
 
@@ -102,9 +107,17 @@ stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它
 
 **报价日期口径（2026-12-02 刘旭定）**：**新出单**用当天（Asia/Jakarta）；**复制旧单改单/重出**时**沿用原报价日期，不要改成今天**；客户指定日期按客户要求。build 会打印一行 `📅 报价日期 …`（与今天相差几天会附带说明），仅作核对，**不代表要改**。
 
+「当天」必须现场向服务器校对（`curl -sI https://server.shanhaimap.com | grep -i '^date:'`），**不要用会话上下文里的 Started 日期或启动时间推算**——长会话/断线重连后它可能与真实日期相差数周，照它出单会把报价日期和 `quotation/YYYY-MM/` 归档月份一起写错。
+
 **每行都要有 aiCode（2026-11-17）**：官网服务必须用 aiCode 出单，**不得手写服务行替代**。`build_quotation.py` 现在会检查：①本次查询结果里有的编码、行上却没写 `ai_code` → **直接停止出单**（退出码 4）；②有官网编码但本单没取回官网内容、或纯自定义行（如测试费）→ **明确提示**「无法与官网核对，请人工确认流程/所需资料/交付」。真实事故：某单把 POSTEL 认证写成手工行，流程缩成 4 步（官网 10 步）、办理时间空白（官网 55 个工作日）、所需资料 4 条（官网 15 条）、交付只剩证书（官网 3 项）。
 
 **清单不得截断（2026-11-12）**：`documents` / `process` / `deliverables` 必须按本次官网内容**全量**写入，禁止任何「最多取 N 条」的截断逻辑（真实错单：某单用自写脚本 `lines(docs, 12)` 把所需资料一刀切到 12 条，官网实际 31 条，客户按单准备会漏件）。出单**只能用 `build_quotation.py` + `verify_quotation.py`**，不得自写脚本直接拼数据或手改 DOCX；build 内置的核对不许绕过（`--skip-content-check` 需管理员环境变量，且留痕）。
+
+**核对对齐技巧与同编码双规格（详见 [references/content-check.md](references/content-check.md)）**：
+
+- 写 `quotation.json` 时直接 `from scripts.check_service_content import parse as parse_content`，把 API 原文的 `documents` / `process` / `deliverables` / `fees.include` 原样取出写入，**不要手抄**——核对做 NFKC 归一化后逐条比对，全角/半角逗号、顿号与逗号、冒号的差异都会判「缺条/多条」而退出码 1。
+- **同一个 `code` 下挂两个 `ai_code`（如「公司股东文件」与「个人股东文件」两套流程资料）**：核对按服务编码建索引、**后一条覆盖前一条**，所以两行只能与同一条记录对齐。**先按一单试**：两行内容本就共用同一条接口记录、或规范成同一条即可通过时，一单出完事（结论：不必拆）。只有在两行确属**两套流程/资料**、按一单必报「缺 N 条 / 多 N 条」时，才**按规格拆成两张单**（拆单口径先与用户确认，各张的 `queried_services.json` 只保留本单引用的记录、其余留档 `queried_services_raw.json`，服务名用「服务名-aiCode末三位」区分）。⚠️ `--skip-content-check` 在业务目录一律拒绝，不要试图用它蒙过去。
+- 若原文把「所需资料」写进办理时间说明（「以所需资料收集完全后开始算起」），parse 会截错资料段、成稿资料表印出残句而 validate/verify 全绿——修正办法见 [references/content-check.md](references/content-check.md)「「所需资料」出现在办理时间说明里 → parse 截错资料段」。
 
 **续行反斜杠**：官网服务内容用「行尾 `\`」表示续行（如 `1. 山海图服务费\2. 资料快递费（本地）`）。写进 `quotation.json` 前必须清掉，否则会原样印在客户单上。出单流程已在归一化阶段自动清理（行尾 `\` 删除、行中 `\` 替换为空格），`verify_quotation.py` 也会在成稿里检出残留并报错；手工核对时也要注意别把 `\` 贴进去。
 

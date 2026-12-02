@@ -8,6 +8,8 @@
 - 纯 19 位编码要求用户补服务名。
 - 服务名中的空格必须与数据库一致，例如 `JSHK 账户维护` 不能写成 `JSHK账户维护`。
 - 山海图分享链接（`#/products/productDetailInner?sharingRecordId=xxx`）里的 `sharingRecordId` 不是 aiCode，不能用于 resolve API（返回「AI Code 无效」），除 resolve 外的产品接口都需要登录。**不要反复尝试不同的 aiCode 组合**，直接告知用户分享链接不可用，要求提供完整 aiCode；若是规格化产品（如 ODI 按投资额/股东数定价），同时确认所选规格和价格。
+- 只给服务编码（如 `ID1938`）时：`curl "https://server.shanhaimap.com/apis/jeecg-app/app/product/pageList?pageNo=1&pageSize=2000"` 全量拉取（`keyword` 参数不生效，本地按 `name` 过滤），再 `queryById?id=<产品id>` 读 `specList` / `skuList` 拿规格与价格；但成单仍必须拿到每个规格的完整 aiCode。
+- **产品能查到、resolve 却一律「AI Code 无效」**：说明该产品尚未生成 aiCode（新上架常见）。不要继续试「产品名+skuId / 产品名+productId / 去前缀」等组合，直接请用户提供官网复制的完整 aiCode；确无 aiCode 时按「官网服务缺 aiCode」规则停止出单，不得手写服务行替代。
 
 ## 批量查询
 
