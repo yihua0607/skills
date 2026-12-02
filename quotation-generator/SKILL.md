@@ -76,6 +76,8 @@ stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它
 
 用户未指定主体时，按服务原币种筛选 `currency` 相同的主体：只有一个候选时使用该主体；多个候选、多个服务币种、追加旧单或意图不明时先确认。IDR 未指定主体时默认 `jakarta`。指定主体后，目标币种必须在其 `allowed_currencies` 中；人民币或美元付款不代表必须使用中国主体。
 
+**报价币种政策（刘旭 2026-12-02 定）：服务所在主体的本币 + CNY（RMB）+ USD，就这三种。** 印尼服务 → IDR / CNY / USD；越南服务 → VND / CNY / USD；中国服务 → CNY / USD；泰国 / 埃及 / 马来 / 新加坡同理（本币 + CNY + USD）。**外币只认 CNY 和 USD**——用 SGD 报印尼单、用 THB 报越南单都属错单。落地以 `entities.json` 各主体的 `allowed_currencies` 为准（`validate` / `build` 会拒绝越界币种，不要靠记忆）；**印尼系五个主体（`jakarta` / `sci` / `deyin` / `slf` / `stc`）均支持 `IDR / RMB / USD`**（德音、丝路财税自 2026-12-02 起开放人民币：德音人民币走 BNI 外币账户，丝路财税与印尼盾同一 BCA 账户）；新增主体或币种须由刘旭改配置，不得自行修改。换算与外币缺失时的处理见 [references/currency-conversion.md](references/currency-conversion.md)。
+
 税金以所选主体配置为准：`vat_rate` 和 `tax_label` 控制加税项；存在 `withholding_tax_rate` 时按该税率扣减；`withholding_tax_required: true` 表示固定扣减，否则必须先询问用户。启用扣减时顶层写 `withholding_tax: true`。
 
 - 扣减额 = `(小计 − 优惠) × 税率`；总计 = `小计 − 优惠 + VAT/SST − 扣减额`。
