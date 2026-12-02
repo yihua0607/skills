@@ -211,9 +211,14 @@ def main():
     if args.skip_content_check:
         # 2026-11-12：这个开关曾被用来绕过核对，结果出了「资料只留 12 条」的错单 → 改为仅管理员可破窗，
         # 且必须留痕（写入 reports/content-check-bypass.log），平时谁都绕不过去。
-        if os.environ.get('HERMES_ALLOW_CONTENT_BYPASS') != '1':
-            print('❌ --skip-content-check 仅限管理员排障：需同时设置环境变量 HERMES_ALLOW_CONTENT_BYPASS=1。', file=sys.stderr)
+        # 2026-12-02：留痕日志显示 11-13~12-01 有 5 个业务账号用掉了 36 次破窗——因为原来的报错信息
+        # 直接把变量名告诉了用户，等于教人绕过。现在：①报错不再提变量名；②除变量外还要求数据在管理员目录下
+        # （/opt/data/huaweicloud/），业务目录的数据一律不许跳过。
+        _is_admin_ws = os.path.abspath(args.data).startswith('/opt/data/huaweicloud/')
+        if os.environ.get('HERMES_ALLOW_CONTENT_BYPASS') != '1' or not _is_admin_ws:
+            print('❌ 服务内容核对未通过，且不允许跳过。', file=sys.stderr)
             print('   服务内容必须与本次官网内容逐条一致（所需资料 / 流程 / 交付文件），不得截断或改写。', file=sys.stderr)
+            print('   处理方式：重新执行 fetch_services.py 拉取最新内容后重建；若确认是核对脚本误判，请联系管理员（刘旭）处理。', file=sys.stderr)
             sys.exit(2)
         try:
             import datetime
@@ -235,7 +240,8 @@ def main():
             if _rc != 0:
                 print('❌ 服务内容核对未通过：报价单与本次官网内容不一致（或缺/多条目、或查询结果超过 24 小时）。',
                       file=sys.stderr)
-                print('   请重新执行 fetch_services.py 拉取最新内容后重建；确需跳过用 --skip-content-check。',
+                print('   请重新执行 fetch_services.py 拉取最新内容后重建（不得截断或改写内容）；'
+                      '若确认是核对脚本误判，请联系管理员（刘旭）处理。',
                       file=sys.stderr)
                 sys.exit(3)
 
