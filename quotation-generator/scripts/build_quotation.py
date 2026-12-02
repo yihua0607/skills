@@ -151,6 +151,21 @@ def main():
     for warning in quotation_data['warnings']:
         print(f'⚠️  WARNING: {warning}')
 
+    # ── 报价日期（2026-12-02）──
+    # 业务口径（刘旭 2026-12-02 定）：新单用当天；**复制旧单改单时沿用原报价日期，不要改成今天**；客户指定日期按客户。
+    # 所以这里只打一行中性提示，供核对用，不报警、不暗示要改。
+    try:
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        _qd = str((raw_quotation.get('quote_meta') or {}).get('quote_date') or '').strip()
+        if len(_qd) == 10 and _qd[4] == '-' and _qd[7] == '-':
+            _quote_day = _dt.strptime(_qd, '%Y-%m-%d').date()
+            _today = _dt.now(_tz(_td(hours=7))).date()
+            _gap = (_today - _quote_day).days
+            _suffix = '（今天）' if _gap == 0 else f'（与今天 {_today} 相差 {_gap} 天；复制旧单改单沿用原日期属正常）'
+            print(f'📅 报价日期 {_qd}{_suffix}')
+    except Exception:
+        pass
+
     # ── aiCode 完整性（2026-11-17）：没有 aiCode 的行无法与官网核对，必须明确提示 ──
     # 真实事故：某单把「POSTEL 电信产品认证」写成手工行（无 aiCode），流程缩成 4 步、办理时间空白、
     # 所需资料只剩 4 条、交付只剩证书 —— 客户按单执行会漏测试环节和标签。
