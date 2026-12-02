@@ -169,12 +169,12 @@
 
 - 签约主体：PT DEIN TALENT SOLUTIONS
 - 默认币种：IDR
-- 允许币种：IDR / USD
+- 允许币种：IDR / USD / RMB
 - SWIFT 政策：required
 
 ### 银行说明
 
-- IDR 与 USD 使用不同银行账户。
+- IDR 使用 BCA 账户；USD 与 RMB 使用 BNI 外币账户（2051075234）。
 
 ### IDR 账户
 
@@ -185,6 +185,14 @@
 - 分行名称 Nama Cabang：BCA KCU BINTARO
 
 ### USD 账户
+
+- 银行名称 Nama Bank：BNI (BANK NEGARA INDONESIA)
+- 银行账号 No. Rek：2051075234
+- 国际银行代码 Swift Code：BNINIDJAXXX
+- 账号名称 Atas Nama：PT DEIN TALENT SOLUTIONS
+- 分行名称 Nama Cabang：BNI APL TOWER Grogol petamburan Jakarta Barat
+
+### RMB 账户
 
 - 银行名称 Nama Bank：BNI (BANK NEGARA INDONESIA)
 - 银行账号 No. Rek：2051075234
@@ -230,12 +238,12 @@
 
 - 签约主体：PT. SHM TAX CONSULTING
 - 默认币种：IDR
-- 允许币种：IDR / USD
+- 允许币种：IDR / USD / RMB
 - SWIFT 政策：required
 
 ### 银行说明
 
-- IDR 与 USD 使用同一银行账户。
+- IDR、USD 与 RMB 使用同一银行账户。
 - 报价汇总按税前金额加 11% 增值税，再扣减 2% PPH23。
 
 ### IDR 账户
@@ -247,6 +255,14 @@
 - 分行名称：KCP CENTRAL PARK, Jl. Letjen S. Parman Komp. Podomoro, RT. 9/RW 5, Tj. Duren Selatan, Grogol Petamburan, Kota Jakarta Barat, DKI Jakarta, 11470.
 
 ### USD 账户
+
+- 银行名称：BCA (KCP CENTRAL PARK)
+- 账号名称：PT. SHM TAX CONSULTING
+- 银行账号：5485483133
+- 国际银行代码 Swift Code：CENAIDJA
+- 分行名称：KCP CENTRAL PARK, Jl. Letjen S. Parman Komp. Podomoro, RT. 9/RW 5, Tj. Duren Selatan, Grogol Petamburan, Kota Jakarta Barat, DKI Jakarta, 11470.
+
+### RMB 账户
 
 - 银行名称：BCA (KCP CENTRAL PARK)
 - 账号名称：PT. SHM TAX CONSULTING

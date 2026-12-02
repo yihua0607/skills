@@ -10,7 +10,7 @@
 - 所有结果按 `ROUND_HALF_UP` 取整。
 - 换算依据写入 `_meta`，不得写进客户可见备注。
 - **报价币种政策（2026-12-02 刘旭定）：服务所在主体的本币 + CNY（RMB）+ USD，就这三种**。例：印尼服务 → IDR / CNY / USD；越南服务 → VND / CNY / USD；中国服务 → CNY / USD；泰国 → THB / CNY / USD；马来 → MYR / CNY / USD；新加坡 → SGD / CNY / USD。**外币只有 CNY 和 USD**，不接受第三种外币（如用 SGD 报印尼服务、用 THB 报越南服务都属错单）。
-- 落地以 `config/entities.json` 每个主体的 `allowed_currencies` 为准（`build` / `validate` 会校验并拒绝越界币种）：目前中国系主体是 `RMB / USD`，印尼系（jakarta / sci / slf）是 `IDR / RMB / USD`，**德音 `deyin` 与丝路财税 `stc` 只开了 `IDR / USD`（缺人民币）**——客户要以人民币报价时先找刘旭开通，不要自己改配置。
+- 落地以 `config/entities.json` 每个主体的 `allowed_currencies` 为准（`build` / `validate` 会校验并拒绝越界币种）：中国系主体是 `RMB / USD`；印尼系五个主体（jakarta / sci / deyin / slf / stc）均为 `IDR / RMB / USD`；泰国 / 越南 / 埃及 / 马来 / 新加坡各为「本币 + RMB + USD」。**德音、丝路财税自 2026-12-02 起开放人民币报价**（德音人民币走 BNI 外币账户 2051075234，丝路财税与印尼盾同一 BCA 账户）。要新增主体或币种找刘旭改配置，不要自己动 `entities.json`。
 - 用户要求「按泰铢 / 埃镑 / 越南盾 / 马币 / 新币报价」时：那是**本币报价**，该主体支持就直接报；若客户要的币种不在该主体允许范围内（如要美金主体报人民币、或要第三种外币），如实说明限制并让其选本币 / CNY / USD，原价（「原报价 … 埃镑」）写进各服务 `note`。
 
 `rateToCny` 表示 `1 CNY = N 服务币种`；`rateToUsd` 表示 `1 USD = N 服务币种`。

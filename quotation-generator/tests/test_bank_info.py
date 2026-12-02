@@ -182,9 +182,10 @@ class TestBankInfoConfigIntegrity(unittest.TestCase):
 
     def test_stc_idr_and_usd_share_the_declared_bca_account(self):
         stc = self.config['stc']
-        self.assertEqual(stc['allowed_currencies'], ['IDR', 'USD'])
+        self.assertEqual(stc['allowed_currencies'], ['IDR', 'USD', 'RMB'])   # 2026-12-02 刘旭定：开放人民币报价
         self.assertEqual(stc['bank_lines_by_currency']['IDR'], stc['bank_lines'])
         self.assertEqual(stc['bank_lines_by_currency']['USD'], stc['bank_lines'])
+        self.assertEqual(stc['bank_lines_by_currency']['RMB'], stc['bank_lines'])   # 人民币同账户
         self.assertEqual(stc['withholding_tax_rate'], 0.02)
         self.assertEqual(stc['withholding_tax_label'], 'PPH23')
         self.assertTrue(stc['withholding_tax_required'])
@@ -193,6 +194,18 @@ class TestBankInfoConfigIntegrity(unittest.TestCase):
         self.assertIn('PT. SHM TAX CONSULTING', joined)
         self.assertIn('5485483133', joined)
         self.assertIn('CENAIDJA', joined)
+
+    def test_deyin_offers_rmb_on_the_bni_foreign_currency_account(self):
+        """2026-12-02 刘旭定：德音也支持人民币报价；IDR 走 BCA，USD/RMB 走 BNI 外币账户。"""
+        deyin = self.config['deyin']
+        self.assertEqual(deyin['allowed_currencies'], ['IDR', 'USD', 'RMB'])
+        idr = '\n'.join(deyin['bank_lines_by_currency']['IDR'])
+        rmb = '\n'.join(deyin['bank_lines_by_currency']['RMB'])
+        self.assertIn('BCA', idr)
+        self.assertIn('6802 044 409', idr)
+        self.assertIn('BNI', rmb)
+        self.assertIn('2051075234', rmb)
+        self.assertNotIn('6802 044 409', rmb)   # 人民币报价不得印 BCA 印尼盾账号
 
     def test_shanghai_new_uses_its_declared_bank_of_china_account(self):
         joined = '\n'.join(self.config['shanghai_new']['bank_lines'])
