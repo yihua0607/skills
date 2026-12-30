@@ -86,7 +86,7 @@ def parse(content):
     d['deliverables'] = items(section(content, ['服务完成后交付文件', '交付文件'],
                                       [s for s in ALL_STOPS if '交付' not in s]))
     d['include'] = items(section(content, [r'费用包含[：:]?'], ['费用不含', '费用不包含', '付款方式', '备注']))
-    d['exclude'] = items(section(content, [r'费用不包含[：:]?', r'费用不含[：:]?'], ['付款方式', '备注', '费用包含']))
+    d['exclude'] = items(section(content, [r'费用不包含[：:]?', r'费用不含[：:]?'], ['付款方式', '备注', r'费用包含\s*[：:]']))
     return d
 
 

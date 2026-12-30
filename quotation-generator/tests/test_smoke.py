@@ -1565,7 +1565,7 @@ class TestQuotationSmoke(unittest.TestCase):
 class TestDocLineIndent(unittest.TestCase):
     """services[].documents 的行首全角空格 → 段落左缩进 w:ind。
 
-    一个数组元素渲染成一个段落；行首每 1 个全角空格（U+3000）＝ 1 级 ＝ 360 twips。
+    一个数组元素渲染成一个段落；行首每 1 个全角空格（U+3000）＝ 1 级，按编号宽度悬挂缩进。
     层级必须在数据归一化（item.strip() 会吃掉行首空白）之前从原始 JSON 读取，这里用成稿回读校验。
     """
 
@@ -1612,7 +1612,9 @@ class TestDocLineIndent(unittest.TestCase):
                     left = 0
                     ind = p.find(f'{w("pPr")}/{w("ind")}')
                     if ind is not None and ind.get(w('left')):
-                        left = int(ind.get(w('left')))
+                        left = int(ind.get(w('left'))) - int(ind.get(w('hanging'),0))
+                        self.assertGreater(int(ind.get(w('hanging'),0)),0)
+                        self.assertIsNotNone(p.find(f'{w("r")}/{w("tab")}'))
                     out.append((text, left))
             return out
         self.fail('未找到「所需资料及信息」表')
@@ -1627,14 +1629,14 @@ class TestDocLineIndent(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='quotation-indent-') as tmpdir:
             docx, out_text = self._build_docx(tmpdir, docs, 'indent')
             lines = self._doc_column(docx)
-            self.assertEqual([lv for _, lv in lines], [0, 360, 720, 360],
+            self.assertEqual([lv for _, lv in lines], [0, 340, 1000, 340],
                              f'行缩进不符：{lines}')
             # 层级标记本身不应留在文本里（schema 的 strip 负责剥掉）
             self.assertTrue(all('\u3000' not in t for t, _ in lines), f'行首全角空格未被剥掉：{lines}')
             self.assertIn('所需资料及信息行缩进：3 行', out_text)
 
     def test_plain_lines_stay_flat(self):
-        """没有层级标注的旧数据必须照旧顶格（纯增量，不写 w:ind）。"""
+        """没有层级标注的旧数据必须照旧顶格（编号顶格，正文悬挂缩进）。"""
         docs = ['1. 护照首页扫描件', '2. 营业执照副本']
         with tempfile.TemporaryDirectory(prefix='quotation-flat-') as tmpdir:
             docx, out_text = self._build_docx(tmpdir, docs, 'flat')
@@ -1646,7 +1648,7 @@ class TestDocLineIndent(unittest.TestCase):
         docs = ['1. 顶格', '\u3000（1）缩进']
         with tempfile.TemporaryDirectory(prefix='quotation-line-id-strip-') as tmpdir:
             docx, _ = self._build_docx(tmpdir, docs, 'line-id-strip', line_id=' 1 ')
-            self.assertEqual([lv for _, lv in self._doc_column(docx)], [0, 360])
+            self.assertEqual([lv for _, lv in self._doc_column(docx)], [0, 340])
 
     def test_half_width_and_nbsp_are_not_levels(self):
         """半角空格 / NBSP / 填充字符都不算层级（会被 strip 或零位移），只有全角空格算。"""
@@ -1655,7 +1657,7 @@ class TestDocLineIndent(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='quotation-fill-') as tmpdir:
             docx, _ = self._build_docx(tmpdir, docs, 'fill')
             lines = self._doc_column(docx)
-            self.assertEqual([lv for _, lv in lines], [0, 0, 0, 0, 360], f'层级判定不符：{lines}')
+            self.assertEqual([lv for _, lv in lines], [0, 0, 0, 0, 340], f'层级判定不符：{lines}')
 
 
 if __name__ == '__main__':

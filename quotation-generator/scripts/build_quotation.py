@@ -67,36 +67,6 @@ TEMPLATES = {
     for key, cfg in ENTITY_CONFIG.items()
 }
 
-# 「所需资料及信息」列的行缩进刻度：数据里行首每 1 个全角空格（U+3000）＝ 1 级 ＝ 360 twips
-# （与 notes 的 indent 同一刻度：1 级 360、2 级 720）。0 级不写 w:ind，即顶格。
-DOC_LINE_INDENT_TWIPS = 360
-DOC_LINE_INDENT_MAX_LEVEL = 6
-
-
-def extract_doc_line_indents(raw_data):
-    """从原始 services[].documents 读出每行缩进，按 line_id 返回。
-
-    必须在 validate_and_normalize_data() 之前调用：quotation_schema 对每个条目做 item.strip()，
-    行首空白在归一化时会被剥掉，因此必须先提取。
-    """
-    out = {}
-    if not isinstance(raw_data, dict):
-        return out
-    for service in raw_data.get('services') or []:
-        if not isinstance(service, dict):
-            continue
-        line_id, docs = service.get('line_id'), service.get('documents')
-        if not isinstance(line_id, str) or not isinstance(docs, list):
-            continue
-        line_id = line_id.strip()
-        levels = []
-        for item in docs:
-            lead = len(item) - len(item.lstrip('\u3000')) if isinstance(item, str) else 0
-            levels.append(min(lead, DOC_LINE_INDENT_MAX_LEVEL) * DOC_LINE_INDENT_TWIPS)
-        out[line_id] = levels
-    return out
-
-
 def load_quotation_data(path):
     """Load quotation data from JSON."""
     if not path:
@@ -143,8 +113,6 @@ def main():
 
     try:
         raw_quotation = load_quotation_data(args.data)
-        # 行缩进层级必须在归一化（item.strip() 会吃掉行首空白）之前从原始数据取
-        doc_line_indents = extract_doc_line_indents(raw_quotation)
         quotation_data = validate_and_normalize_data(raw_quotation, data_path=args.data)
     except ValueError as exc:
         print(f'❌ {exc}', file=sys.stderr)
@@ -839,8 +807,12 @@ def main():
 
     # 服务内容表没有办理时间列，其下 *备注： 区块不得出现办理时间免责声明。validate 会拦截，
     # 这里再兜底剔除一次，保证任何来源（沿用旧 quotation.json / 手工编辑）的数据都不会把它印进去。
+    from scripts.consolidation import clean_note, clauses
     notes = []
     for note_text, note_indent in quotation_data['notes']:
+        note_text = clean_note(note_text)
+        if not note_text:
+            continue
         if is_process_time_disclaimer(note_text):
             print(f"⚠️  WARNING: 已剔除备注中的办理时间免责声明（服务内容表无办理时间列）: {note_text}",
                   file=sys.stderr)
@@ -1133,10 +1105,8 @@ def main():
 
     # 5. Notes section
     body_children.append(make_para('', spacing_after=0, line='280'))
-    body_children.append(make_para(
-        [make_run('*备注：', sz=SZ_BODY, bold=True)],
-        spacing_after=0, line='280'
-    ))
+    if notes:
+        body_children.append(make_para([make_run('*备注：', sz=SZ_BODY, bold=True)]))
 
     for note_text, indent in notes:
         body_children.append(make_para(
@@ -1144,41 +1114,59 @@ def main():
             spacing_after=0, line='280', indent_left=indent
         ))
 
-    for i, service in enumerate(services_data):
-        fd = service['fees']
-        body_children.append(make_para(
-            [make_run(f'{i+1}. {with_code(service)}', sz=SZ_SMALL, bold=True)],
-            spacing_before=40, spacing_after=0, line='280', indent_left=360
-        ))
-        body_children.append(make_para(
-            [make_run('费用包含：', sz=SZ_SMALL, bold=True)],
-            spacing_after=0, line='280', indent_left=360
-        ))
-        for item in fd['include']:
+    compact = len(services_data) > 1
+    if compact:
+        body_children.append(make_section_header('费用说明'))
+        for prefix,text in clauses(services_data):
+            runs = []
+            if prefix:
+                runs.append(make_run(prefix, sz=SZ_SMALL,
+                                     bold=True, color='000000'))
+            if text:
+                runs.append(make_run(text, sz=SZ_SMALL, color='000000'))
+            para = make_para(runs, spacing_before=60 if text else 180,
+                             spacing_after=60, line='280', indent_left=600 if text else 360)
+            if not text:
+                ET.SubElement(para.find(w('pPr')), w('keepNext'))
+            body_children.append(para)
+    else:
+        if not notes:
+            body_children.append(make_section_header('费用说明'))
+        for i, service in enumerate(services_data):
+            fd = service['fees']
             body_children.append(make_para(
-                [make_run(item, sz=SZ_SMALL)],
-                spacing_after=0, line='280', indent_left=540
+                [make_run(f'{i+1}. {with_code(service)}', sz=SZ_SMALL, bold=True)],
+                spacing_before=40, spacing_after=0, line='280', indent_left=360
             ))
-        if fd['exclude']:
             body_children.append(make_para(
-                [make_run('费用不含：', sz=SZ_SMALL, bold=True)],
+                [make_run('费用包含：', sz=SZ_SMALL, bold=True)],
                 spacing_after=0, line='280', indent_left=360
             ))
-            for item in fd['exclude']:
+            for item in fd['include']:
                 body_children.append(make_para(
                     [make_run(item, sz=SZ_SMALL)],
                     spacing_after=0, line='280', indent_left=540
                 ))
-        if fd['note']:
-            body_children.append(make_para(
-                [make_run('备注：', sz=SZ_SMALL, bold=True)],
-                spacing_after=0, line='280', indent_left=360
-            ))
-            for n_line in fd['note'].split('\n'):
+            if fd['exclude']:
                 body_children.append(make_para(
-                    [make_run(n_line, sz=SZ_SMALL)],
-                    spacing_after=0, line='280', indent_left=540
+                    [make_run('费用不含：', sz=SZ_SMALL, bold=True)],
+                    spacing_after=0, line='280', indent_left=360
                 ))
+                for item in fd['exclude']:
+                    body_children.append(make_para(
+                        [make_run(item, sz=SZ_SMALL)],
+                        spacing_after=0, line='280', indent_left=540
+                    ))
+            if fd['note']:
+                body_children.append(make_para(
+                    [make_run('备注：', sz=SZ_SMALL, bold=True)],
+                    spacing_after=0, line='280', indent_left=360
+                ))
+                for n_line in fd['note'].split('\n'):
+                    body_children.append(make_para(
+                        [make_run(n_line, sz=SZ_SMALL)],
+                        spacing_after=0, line='280', indent_left=540
+                    ))
 
     # 6. Payment Terms — visible edits in an existing .docx win on rebuild.
     body_children.append(make_para('', spacing_before=100, spacing_after=0))
@@ -1246,8 +1234,10 @@ def main():
     # 8. Required Documents Table
     body_children.append(make_para('', spacing_before=0, spacing_after=0))
     doc_title = '4.所需资料及信息清单'
-    body_children.append(make_section_header(doc_title))
-    body_children.append(make_para('', spacing_before=0, spacing_after=120))
+    doc_heading = make_section_header(doc_title)
+    doc_heading.find(w('pPr')).insert(0,ET.Element(w('keepNext')))
+    doc_heading.find(w('pPr')).find(w('spacing')).set(w('after'),'160')
+    body_children.append(doc_heading)
 
     DCOLS = [654, 2219, 7229]  # 序号, 项目, 所需材料（与中国模板 gridCol 一致）
 
@@ -1262,23 +1252,46 @@ def main():
     doc_headers = ['序号', '服务内容', '所需资料及信息']
     for i, ht in enumerate(doc_headers):
         dhdr_row.append(make_hdr_cell(ht, DCOLS[i]))
+    for paragraph in dhdr_row.iter(w('p')):
+        paragraph.find(w('pPr')).insert(0,ET.Element(w('keepNext')))
     dtbl.append(dhdr_row)
 
+    from scripts.document_list import rows
+    ET.SubElement(dhdr_trPr, w('tblHeader'))
     indented_lines = 0
-    for i, service in enumerate(services_data):
-        indents = doc_line_indents.get(service['line_id']) or []
-        indented_lines += sum(1 for v in indents if v)
-        cells = [
-            make_data_cell(str(i+1), DCOLS[0], jc='center'),
-            make_data_cell(with_code(service), DCOLS[1]),
-            make_data_cell(service['documents'], DCOLS[2], small=True, indents=indents),
-        ]
-        dtbl.append(make_table_row(cells))
-
+    for num,name,lines in rows(raw_quotation['services']):
+        paragraphs = []
+        for item in lines:
+            level,marker,text,heading = item
+            indented_lines += int(level>0)
+            # Separate tab stops align continuation lines under the first character.
+            start = [0,340,1000][level] if level<3 else 1000+(level-2)*480
+            hang = (660 if level==1 else 340) + max(0,len(marker)-(3 if level==1 else 2))*220
+            lead = make_run(marker, sz=SZ_SMALL, bold=heading)
+            ET.SubElement(lead,w('tab'))
+            para = make_para([lead,make_run(text,sz=SZ_SMALL,bold=heading)],
+                             spacing_before=20 if level else 60, spacing_after=20,
+                             line='300', indent_left=start+hang)
+            pr = para.find(w('pPr'))
+            pr.find(w('spacing')).set(w('lineRule'),'atLeast')
+            pr.find(w('ind')).set(w('hanging'),str(hang))
+            tabs = ET.Element(w('tabs'))
+            ET.SubElement(tabs,w('tab'),{w('val'):'left',w('pos'):str(start+hang)})
+            pr.insert(0,tabs)
+            pr.insert(0,ET.Element(w('keepLines')))
+            if heading:
+                pr.insert(0,ET.Element(w('keepNext')))
+            paragraphs.append(para)
+        row = make_table_row([make_data_cell(num,DCOLS[0],jc='center'),
+                              make_data_cell(name,DCOLS[1]),
+                              make_tc(paragraphs,DCOLS[2])])
+        # Let long lists flow across pages. Keep shorter service rows together.
+        if sum(1+(len(x.text)-1)//25 for x in lines)<=32:
+            row.find(w('trPr')).insert(0,ET.Element(w('cantSplit')))
+        dtbl.append(row)
     body_children.append(dtbl)
     if indented_lines:
-        print(f'✅ 所需资料及信息行缩进：{indented_lines} 行'
-              f'（层级取自行首全角空格，每级 {DOC_LINE_INDENT_TWIPS} twips）')
+        print(f'✅ 所需资料及信息行缩进：{indented_lines} 行')
 
     # 9. Footer — 标准备注（固定 9 条，全部签约主体一致），带数字序号
     footer_notes = [
@@ -1295,6 +1308,7 @@ def main():
         [make_run('备注：', sz=SZ_BODY, bold=True)],
         spacing_before=80, spacing_after=0, line='280'
     ))
+    body_children[-1].find(w('pPr')).insert(0,ET.Element(w('keepNext')))
     for idx, note_text in enumerate(footer_notes, 1):
         body_children.append(make_para(
             [make_run(f'{idx}.{note_text}', sz=SZ_SMALL)],

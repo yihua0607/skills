@@ -412,7 +412,7 @@ def extract_fee_section_names(paragraph_texts):
     names = []
     in_fee_section = False
     for _, text in paragraph_texts:
-        if text.startswith('*备注：'):
+        if text.startswith('*备注：') or text == '费用说明':
             in_fee_section = True
             continue
         if in_fee_section and ('2.付款条件' in text or '2.付款方式' in text):
@@ -841,7 +841,7 @@ def main():
         tables = doc_body.findall('.//' + w('tbl')) if doc_body is not None else []
 
         # Contract number must remain visually uppercase, including later manual edits.
-        contract_paras = [(p, text) for p, text in para_texts if '合同号' in text]
+        contract_paras = [(p, text) for p, text in para_texts if '合同号' in text or text.startswith('订单编号：')]
         if not contract_paras:
             all_issues.append('未找到合同号字段')
             print('❌ 未找到合同号字段')
@@ -895,6 +895,9 @@ def main():
             withholding_tax_label = entity_config[detected_entity].get(
                 'withholding_tax_label', '预扣税')
 
+        if detected_entity in ('jakarta','sci','deyin','slf','stc') and any(
+                txt.strip() == 'PPN 11%' for _,txt in para_texts):
+            tax_label = 'PPN'
         entity_checks = [
             ('命令行主体', cli_entity),
             ('数据_meta主体', meta_entity),
@@ -982,13 +985,76 @@ def main():
             print(f"文档中的服务名: {', '.join(doc_service_names)}")
             service_set = set(doc_service_names)
 
-            # Extract names from the three structured locations:
-            # - Fee details section (paragraphs between *备注 and 2.付款条件)
-            # - Process & deliverables table (second table, column 1)
-            # - Required documents table (third table, column 1)
-            fee_names = set(extract_fee_section_names(para_texts))
-            process_names = set(extract_names_from_table_column(tables, 1, 1)) if len(tables) >= 2 else set()
-            doc_names = set(extract_names_from_table_column(tables, 2, 1)) if len(tables) >= 3 else set()
+            from scripts.consolidation import FEE_HEADER, check_tables, fee_notes, clauses, document_rows
+            def matrix(tbl):
+                return [tuple(''.join(t.text or '' for t in cell.iter(w('t'))).strip()
+                              for cell in row.findall(w('tc'))) for row in tbl.findall(w('tr'))]
+            compact = len(tables) >= 4 and matrix(tables[1])[:1] == [FEE_HEADER]
+            offset = int(compact)
+            process_names = set(extract_names_from_table_column(tables, 1+offset, 1))
+            texts = [text for _,text in para_texts]
+            structured = False
+            if not compact and len(tables)>2:
+                from scripts.document_list import rows
+                doc_table = tables[2]
+                structured = any(p.find('.//'+w('tab')) is not None for p in doc_table.iter(w('p')))
+                if structured and data_for_verify:
+                    actual = []
+                    for tr in doc_table.findall(w('tr'))[1:]:
+                        cells = tr.findall(w('tc'))
+                        if len(cells)!=3:
+                            all_issues.append('资料表列数不符')
+                            continue
+                        def contents(node):
+                            return ''.join(t.text or '' for t in node.iter(w('t')))
+                        lines = []
+                        for para in cells[2].findall(w('p')):
+                            if not contents(para).strip():
+                                continue
+                            ind = para.find(w('pPr')+'/'+w('ind'))
+                            if ind is None or not ind.get(w('hanging')) or not list(para.iter(w('tab'))):
+                                all_issues.append('资料清单缺少悬挂缩进或制表位')
+                            lines.append(contents(para))
+                        actual.append((contents(cells[0]),contents(cells[1]),lines))
+                    required = [(n,name,[x.marker+x.text for x in entries])
+                                for n,name,entries in rows(data_for_verify['services'])]
+                    if actual != required:
+                        all_issues.append('资料分行、编号或内容与服务数据不一致')
+            if not compact and '费用说明' in texts and any(
+                    re.match(r'^[123]、(费用包含|费用不含|各项服务的特殊费用)$', t) for t in texts):
+                start = texts.index('费用说明')+1
+                end = next((i for i in range(start,len(texts)) if texts[i].startswith(('2.付款条件','2.付款方式'))),len(texts))
+                expected = (data_for_verify or {}).get('services', [])
+                docs = matrix(tables[2])[1:] if len(tables)>2 else []
+                doc_names = {re.sub(r'\s*[x×]\d+$','',r[1]) for r in docs if len(r)==3 and r[0]!='共用'}
+                fee_names = doc_names
+                if expected:
+                    if texts[start:end] != [(a+b).strip() for a,b in clauses(expected)]:
+                        all_issues.append('费用条款与服务数据不一致')
+                    if not structured and docs != [(n,label,''.join(lines)) for n,label,lines in document_rows(expected,legacy=True)]:
+                        all_issues.append('资料清单与服务数据不一致')
+                else:
+                    all_warnings.append('未提供 --data，无法逐项核对费用条款和资料')
+            elif compact:
+                docs = matrix(tables[3])[1:]
+                doc_names = {re.sub(r'\s*[x×]\d+$','',r[1]) for r in docs
+                             if len(r)==3 and r[0]!='共用'}
+                expected = (data_for_verify or {}).get('services', [])
+                fee_names = set()
+                if expected:
+                    problems = check_tables(matrix(tables[1])[1:], docs, expected)
+                    texts = [t for _,t in para_texts]
+                    if any(x not in texts for x in fee_notes(expected)):
+                        problems.append('缺少服务费用补充说明')
+                    all_issues.extend(problems)
+                    if not problems:
+                        fee_names = doc_names
+                else:
+                    all_warnings.append('未提供 --data，无法逐项核对合并费用和资料')
+                    fee_names = doc_names
+            else:
+                fee_names = set(extract_fee_section_names(para_texts))
+                doc_names = set(extract_names_from_table_column(tables, 2, 1))
 
             for section_name, section_set in [
                 ('费用明细', fee_names),
