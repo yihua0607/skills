@@ -37,6 +37,21 @@ CURRENCY_NAME_TO_CODE = {info[0]: code for code, info in CURRENCIES.items()}
 INTEGER_ONLY_CURRENCIES = tuple(code for code, info in CURRENCIES.items() if info[3])
 TARGET_CURRENCIES = tuple(code for code, info in CURRENCIES.items() if info[2])
 
+# ── 人工行（无 aiCode 的服务行）用语（2026-12-12） ──
+# 背景：内容核对与 aiCode 门禁原先靠「ai_code 置 null + 删 query_result_file」即可整体关掉，
+# 实测能静默出单。现在无 aiCode 的行必须写明属于哪一类人工行，build 会把它打到日志和交付回复里，
+# 让「绕开核对」变成有痕的合法例外，而不是一条默认通路。
+MANUAL_REASONS = ('自定义行', '面议行', '同编码副本', '清单档位', '分享链接')
+# 官网产品编码前缀（ID0118 / CN0201 / VN1402 …）；带这类编码的行必须用 aiCode 出单，
+# 唯一例外是同一单里同编码多行时声明的「同编码副本」。
+OFFICIAL_CODE_PREFIXES = ('ID', 'CN', 'TH', 'EG', 'MY', 'VN', 'SG', 'PH')
+
+
+def looks_like_official_code(code) -> bool:
+    """编码是否是官网产品编码（形如 ID0118 / CN0201）。"""
+    text = str(code or '').strip().upper()
+    return bool(text) and text.startswith(OFFICIAL_CODE_PREFIXES)
+
 
 def currency_has_decimals(currency):
     """币种的金额是否保留 2 位小数。仅 IDR/VND 省略小数，其余一律保留。"""

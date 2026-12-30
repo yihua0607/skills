@@ -109,6 +109,19 @@ class TestQuotationCommon(unittest.TestCase):
         issues = verify_amounts(amounts, 'RMB')
         self.assertIn('Withholding tax amount and rate must both be present or both be absent', issues)
 
+    def test_amount_decimals_follow_currency_rule(self):
+        """行价一律整数；税额与含税总计：IDR/VND 不显示小数，其余币种保留 2 位。"""
+        for currency, vat in (('RMB', 0.06), ('USD', 0.07), ('SGD', 0.09),
+                              ('THB', 0.07), ('EGP', 0.1), ('MYR', 0.08)):
+            amounts = calculate_amounts(31834, 0, vat, currency)
+            self.assertEqual(amounts['subtotal'], Decimal('31834'), currency)
+            self.assertEqual(-amounts['vat'].as_tuple().exponent, 2, currency)
+            self.assertEqual(-amounts['total'].as_tuple().exponent, 2, currency)
+        for currency, vat in (('IDR', 0.11), ('VND', 0.08)):
+            amounts = calculate_amounts(31834, 0, vat, currency)
+            self.assertEqual(amounts['vat'], amounts['vat'].to_integral_value(), currency)
+            self.assertEqual(amounts['total'], amounts['total'].to_integral_value(), currency)
+
     def test_parse_money_int(self):
         self.assertEqual(parse_money_int(1000, 'price'), Decimal('1000'))
         self.assertEqual(parse_money_int('1,000,000', 'price'), Decimal('1000000'))

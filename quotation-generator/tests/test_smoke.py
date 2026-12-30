@@ -119,10 +119,18 @@ def _run_script(name, args, cwd=SKILL_ROOT):
 
 
 def _copy_example(tmpdir, example_name):
-    """Copy an example JSON into the temp directory and return its path."""
+    """Copy an example JSON into the temp directory and return its path.
+
+    Examples declare `_meta.manual_rows.source_query` → `queried_services.sample.json`（示例数据
+    用「同编码副本」声明，见 SKILL.md「数据文件」），所以配套的示例查询文件也要一起拷过去，
+    否则 validate 会按「source_query 不可读」拒绝。
+    """
     src = os.path.join(SKILL_ROOT, 'examples', example_name)
     dst = os.path.join(tmpdir, 'quotation.json')
     shutil.copy(src, dst)
+    companion = os.path.join(SKILL_ROOT, 'examples', 'queried_services.sample.json')
+    if os.path.exists(companion):
+        shutil.copy(companion, os.path.join(tmpdir, 'queried_services.sample.json'))
     return dst
 
 

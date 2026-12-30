@@ -38,6 +38,7 @@ from scripts.quotation_common import (
     MIN_PRINTABLE_INK_TOP_MM,
     is_process_time_disclaimer,
     xml_safe_text,
+    looks_like_official_code,
 )
 from scripts.sync_payment_terms import extract_payment_terms, check_payment_terms_reasonableness
 from scripts.quoter_name import resolve as resolve_quoter, UNSET as QUOTER_UNSET
@@ -112,7 +113,7 @@ def load_quotation_data(path):
         return json.load(f)
 
 
-from scripts.quotation_schema import validate_and_normalize_data
+from scripts.quotation_schema import validate_and_normalize_data, resolve_query_path
 
 def main():
 
@@ -179,27 +180,60 @@ def main():
                     _codes_in_query = {str(x.get('服务编码')) for x in json.load(_fh).get('services') or []}
         except Exception:
             _codes_in_query = set()
-    _no_aicode, _bad_official = [], []
+    _no_aicode, _bad_official, _manual_ok = [], [], []
+    # ── 同编码副本声明（2026-12-12）：唯一允许「官网编码但 ai_code 置空」的情形 ──
+    _manual_rows = (raw_quotation.get('_meta') or {}).get('manual_rows')
+    _replica_ok = isinstance(_manual_rows, dict) and _manual_rows.get('scenario') == '同编码副本'
+    _replica_codes = set()
+    if _replica_ok:
+        _sq = _manual_rows.get('source_query')
+        if isinstance(_sq, str) and _sq.strip():
+            _sqp = resolve_query_path(_sq, args.data)
+            try:
+                with open(_sqp, encoding='utf-8') as _fh:
+                    _replica_codes = {str(x.get('服务编码')) for x in json.load(_fh).get('services') or []}
+                _replica_ok = True
+            except Exception:
+                _replica_ok = False
+        else:
+            _replica_ok = False
     for svc in raw_quotation.get('services') or []:
         if svc.get('ai_code'):
             continue
         _code = str(svc.get('code') or '').strip()
         _label = f"{svc.get('code') or '（无编码）'}-{svc.get('name') or '（无服务名）'}"
+        _reason = (svc.get('manual_reason') or '').strip()
         # 本次查询结果里明明有这个编码、行上却没写 aiCode —— 这是"能用官网内容却没用"的情形，必须拦
         if _code and _code in _codes_in_query:
             _bad_official.append(_label)
-        elif _code.upper().startswith(('ID', 'CN', 'TH', 'EG', 'MY', 'VN')):
-            _no_aicode.append(_label + '  ⚠️ 有官网编码却缺 aiCode，且本单没有把该服务的官网内容取回来 → 请用 fetch_services.py 取 aiCode 后重建该行')
+        elif looks_like_official_code(_code):
+            if _reason == '同编码副本' and _replica_ok and (_code in _replica_codes or not _replica_codes):
+                _manual_ok.append(f'{_label}  （同编码副本，来源 {_manual_rows.get("source_query")}）')
+            else:
+                _bad_official.append(
+                    _label + '  —— 这是官网服务（有编码），必须用 aiCode 出单；'
+                    '确属同一单内同编码多行时，须 manual_reason="同编码副本" 并在 '
+                    '_meta.manual_rows 声明 scenario 与 source_query'
+                )
+        elif _reason:
+            _manual_ok.append(f'{_label}  （{_reason}）')
         else:
-            _no_aicode.append(_label + '  （自定义行，非官网服务，请人工确认流程/所需资料/交付是否完整）')
-    if _no_aicode or _bad_official:
+            _no_aicode.append(_label + '  ⚠️ 没有 aiCode 也没写 manual_reason（自定义行/面议行/同编码副本），补上再出单')
+    if _no_aicode or _bad_official or _manual_ok:
         print('=' * 64)
-        print('⚠️  aiCode 检查：以下服务行没有 aiCode，无法与本次官网内容核对')
+        print('aiCode 检查：人工行清单（客户可见单上这些行无法与本次官网内容逐条核对）')
         for x in _bad_official:
-            print(f'    ❌ {x} —— 这是官网服务（有编码），必须用 aiCode 出单，不能手写替代')
+            print(f'    ❌ {x}')
         for x in _no_aicode:
             print(f'    ⚠️  {x}')
+        for x in _manual_ok:
+            print(f'    ✅ {x}')
+        print('    交付回复里要逐条说明：哪些行是官网服务、哪些是人工行/副本、各是什么原因。')
         print('=' * 64)
+    if _no_aicode:
+        print('❌ 有服务行既没有 aiCode、也没有 manual_reason，无法判断是人工行还是漏了取数，已停止出单。',
+              file=sys.stderr)
+        sys.exit(4)
     if _bad_official:
         print('❌ 存在"官网服务但缺 aiCode"的行，已停止出单。请用 fetch_services.py 取回该服务的 aiCode 后重建。',
               file=sys.stderr)

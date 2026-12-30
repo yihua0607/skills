@@ -30,6 +30,16 @@ p = parse_content(record['服务内容'])   # record 来自本次 fetch 的 quer
 - 成稿里同名服务用「服务名-aiCode 末三位」区分（`…领事认证（含公证）-905` / `-290`），并在各自 `note` 首句写明适用规格（公司股东文件／个人股东文件）——客户才知道两份差别在哪。
 - 价格相同的两个规格**也要分行**：合并成一行会让其中一类客户拿到错误的办理步骤和资料清单。
 
+### 同一单里必须保留两行同 `code` 时：构建副本（不拆单）
+
+用户要一张单里同时列同一编码的两个口径时，不要为了过核对把单拆开再合并——**逐行核对 + 走副本 build（必须留痕）**：
+
+1. 复制本次 `queried_services.json`，每个变体各存一份只含该条记录的 `q_<变体>.json`，再从 `quotation.json` 复制出只含该变体行的 `check_rowN.json` 逐份跑 `check_service_content.py --data …`，每份都打印「核对通过」即证明数据没问题。
+2. **正式 build 走副本**：复制 `quotation.json` 为 `quotation_build.json`，删 `_meta.query_result_file`、把各行 `ai_code` 置 `null`，**并给每一行加 `manual_reason: "同编码副本"`、在 `_meta.manual_rows` 声明 `{"scenario": "同编码副本", "source_query": "<完整查询结果文件名>"}`**（2026-12-12 起强制：没有这份声明，validate 会按「官网编码缺 aiCode」拒绝，build 退出码 4）——`source_query` 指向的完整查询结果必须真实存在且覆盖这些编码，它是这条例外的证据链。用它 build；`verify_quotation.py` 仍用完整 `quotation.json`。
+3. 交付回复点明「这两行是同一编码的两个口径，客户二选一」，避免客户以为要付两次。
+
+**无 aiCode 的其他人工行**（自定义行/面议行/清单档位/分享链接）同样必须写 `manual_reason`，取值见主文件「人工行必须写明原因」；整单全是人工行时还要在 `_meta.manual_rows` 写明 `scenario`。
+
 ## 「所需资料」出现在办理时间说明里 → parse 截错资料段
 
 原文形如「办理时间：30个工作日（以上的办理时间以所需资料收集完全后开始算起。不包含快递时间）」时，`section()` 按**首次**出现的「所需资料」切段，`documents` 会被解析成「收集完全后开始算起。不包含快递时间）」这类残句。核对双方用同一 parse，所以 **build 能通过、validate/verify 全绿，只有 PDF 里的资料表能看到错误**。

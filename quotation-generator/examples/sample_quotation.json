@@ -2,7 +2,12 @@
   "_meta": {
     "description": "雅加达实体示例，价格单位为印尼盾(IDR)。中国实体示例请将 price 改为人民币整数总价。",
     "applicable_entity": "jakarta",
-    "schema_version": 2
+    "schema_version": 2,
+    "manual_rows": {
+      "scenario": "同编码副本",
+      "source_query": "queried_services.sample.json",
+      "note": "示例数据：仅让 examples 能跑通 build；真实出单一律 fetch 取 aiCode，不得据此置空 ai_code"
+    }
   },
   "quote_meta": {
     "title_line1": "印尼投资",
@@ -75,7 +80,8 @@
         "20. PPT 电力安装计划",
         "21. OSS 系统账户及密码",
         "22. 公司邮箱地址及密码"
-      ]
+      ],
+      "manual_reason": "同编码副本"
     },
     {
       "line_id": "2",
@@ -150,7 +156,8 @@
         "（6）IMB/PBG 建筑许可（如需）",
         "（7）租赁合同/买卖协议",
         "（8）SHM 土地所有权证书/SHGB 建筑使用权证书（如需）"
-      ]
+      ],
+      "manual_reason": "同编码副本"
     },
     {
       "line_id": "3",
@@ -206,7 +213,8 @@
         "（7）已激活的标准证书",
         "3. 联合体：",
         "（1）联合体信息表格（山海图提供）"
-      ]
+      ],
+      "manual_reason": "同编码副本"
     }
   ],
   "discount_amount": 0,

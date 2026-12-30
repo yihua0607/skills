@@ -70,7 +70,7 @@ python3 scripts/fetch_services.py '一般纳税人资格办理-20722866565139496
 
 stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它是服务内容、原币种和汇率的权威来源。aiCode 必须是完整的 `服务名-19位数字编码`，只给 19 位编码时先向用户补服务名；多个 aiCode 可分参数或用英文逗号传入。
 
-**失败即中断**：API 顶层失败、任一服务失败、空结果或详情不足时，展示原始错误并停止，不得只用成功项继续。价格面议不是 fetch 失败，向用户补总价后继续。aiCode 校验、分享链接、stderr 污染等排查见 [references/fetch-errors.md](references/fetch-errors.md)。
+**失败即中断**：API 顶层失败、任一服务失败、空结果或详情不足时，展示原始错误并停止，不得只用成功项继续。**价格面议不是 fetch 失败**：先向用户要价（用户当次给了价就用它，不得拿其他报价单同服务的价格顶替），用户没给价就按「价格面议」占位继续出单，交付时逐项列出待补价格。aiCode 校验、分享链接、stderr 污染等排查见 [references/fetch-errors.md](references/fetch-errors.md)。
 
 ## 主体、币种与税金
 
@@ -88,7 +88,7 @@ stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它
 
 换算结果直接写 `services[].price`。生成后向用户展示：API 总价 → 使用汇率 → 换算后总价 → 税金/扣减 → 含税总计。
 
-金额格式：IDR/VND 取整数；RMB/USD/SGD/THB/EGP/MYR 仅在有小数时显示两位小数；所有金额不带币种符号。
+**金额取整口径（2026-12-12 刘旭定）**：① **服务不含税价格（`services[].price` / 成稿价格列）一律取整**——所有币种都不带小数；② **按税率算出来的增值税 / 销售税与含税总计保留 2 位小数**（`ROUND_HALF_UP`，如 `1,909.98`），不要四舍五入成整数，也不要因为「整数好看」把税抹平；③ **印尼盾（IDR）和越南盾（VND）不显示小数**——这两项的税额与含税总计取整到整数；④ 所有金额不带币种符号。
 
 ## 整理服务数据
 
@@ -99,7 +99,7 @@ stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它
 | 服务编码 | `code` | 必填，从 API 原样抄入，禁止编造 |
 | 服务名 | `name` | 基础服务名不带数量，数量和单位分别写 `quantity` / `unit` |
 | 办理时间 | `days` | 单次办理时间，不乘数量 |
-| 服务价格 | `price` | API 价格已含数量，不得再乘；面议时向用户索取总价；BPO/百分比定价可填 0 并在 `note` 和顶层 `notes` 写明费率（价格过小的 warning 可忽略，不得把百分比伪造成固定金额） |
+| 服务价格 | `price` | API 价格已含数量，不得再乘；**面议时必须向用户要价（2026-12-12 刘旭定）：不得拿其他报价单里同一服务的价格直接顶替**——那是别的客户谈下来的价，印上去客户会据此要求对齐；用户当次给了价就直接用它（不写 0、不加「面议」字样），用户没给价就按「价格面议」占位出单（`price` 填 0、成稿价格格写「价格面议」、顶层 `notes` 与交付回复逐项列出待补），不要停下整张单等回答；站内历史价只能作为「参考价」在回复里说明、由用户确认后才写进单子；BPO/百分比定价可填 0 并在 `note` 和顶层 `notes` 写明费率（价格过小的 warning 可忽略，不得把百分比伪造成固定金额） |
 | 基本信息 | `note` | 摘要 100–250 字，保留必要金额和限制 |
 | 费用包含 | `fees.include` | 每条一项，不能为空 |
 | 费用不含 | `fees.exclude` / `notes` | 特有项留服务内，共同项移到顶层 |
@@ -113,7 +113,27 @@ stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它
 
 **每行都要有 aiCode（2026-11-17）**：官网服务必须用 aiCode 出单，**不得手写服务行替代**。`build_quotation.py` 现在会检查：①本次查询结果里有的编码、行上却没写 `ai_code` → **直接停止出单**（退出码 4）；②有官网编码但本单没取回官网内容、或纯自定义行（如测试费）→ **明确提示**「无法与官网核对，请人工确认流程/所需资料/交付」。真实事故：某单把 POSTEL 认证写成手工行，流程缩成 4 步（官网 10 步）、办理时间空白（官网 55 个工作日）、所需资料 4 条（官网 15 条）、交付只剩证书（官网 3 项）。
 
-**清单不得截断（2026-11-12）**：`documents` / `process` / `deliverables` 必须按本次官网内容**全量**写入，禁止任何「最多取 N 条」的截断逻辑（真实错单：某单用自写脚本 `lines(docs, 12)` 把所需资料一刀切到 12 条，官网实际 31 条，客户按单准备会漏件）。出单**只能用 `build_quotation.py` + `verify_quotation.py`**，不得自写脚本直接拼数据或手改 DOCX；build 内置的核对不许绕过（`--skip-content-check` 需管理员环境变量，且留痕）。
+**清单不得截断（2026-11-12）**：`documents` / `process` / `deliverables` 必须按本次官网内容**全量**写入，禁止任何「最多取 N 条」的截断逻辑（真实错单：某单用自写脚本 `lines(docs, 12)` 把所需资料一刀切到 12 条，官网实际 31 条，客户按单准备会漏件）。出单**只能用 `build_quotation.py` + `verify_quotation.py`**，build 内置的核对不许绕过（`--skip-content-check` 需管理员环境变量，且留痕）。
+
+**成稿能不能改：分三层（2026-12-12 刘旭定，取代原来「不得手改 DOCX」的一句禁令）**
+
+| 层 | 范围 | 规则 |
+|---|---|---|
+| ① 数据层（内容） | 服务名、数量、单价、`process` 流程、`documents` 所需资料、`deliverables` 交付文件、`fees` 费用包含/不含 | **只能由本次 API 内容经 build 生成**。禁止在 docx 上手改或自写脚本拼数据——这正是「资料只留 12 条」「流程缩成 4 步」那类错单的成因，也会让 `check_service_content` / `verify` 失去意义 |
+| ② 呈现层（版式与写法） | 面议行的「价格面议」占位、区间价/待定文字、折扣「原价划线＋折后价」、汇总行增删、互斥档位、清甲方、签字页与分页修复、印尼语/双语逐段对照、合同号大写、小数价写格 | **允许改**，但一律走既有 skill 的脚本（`quotation-docx-postprocessing`、`quotation-docx-inplace-edit`、`docx-page-flow-fixes`、`format-preserving-translation` 等），**改完必须重跑 `verify_quotation.py` + 渲染 PDF 逐页复核** |
+| ③ 永远禁止 | 手改服务内容清单、改数值让 validate/verify 变绿、绕过 build 直接拼一份 docx | 违反即等于绕开核对，按错单处理 |
+
+⚠️ 改价格格别用 `set-price-cell-text.py` 通配整表（它会把 5 列的流程表也一起改），按表头判据定点改：`hdr[0]=='序号' and hdr[1]=='服务内容' and hdr[4]=='备注'`（流程表是 `hdr[2]=='办理时间'`），改完断言命中行数 == 待改行数。
+
+**呈现层改完要留痕**：交付回复里点明改了哪几处（哪几行价格格写成「价格面议/区间」、删了哪几行汇总、哪些列留空、分页做了哪一步），否则下一个接着改的人会把成稿与 `quotation.json` 对不上当成数据错误，反复重建又把手改抹掉。
+
+**人工行必须写明原因（2026-12-12）**：没有 `ai_code` 的行**必须**写 `manual_reason`，取值五类——`自定义行`（测试费、客户指定的第三方费用等）/ `面议行`（官网无 aiCode 的面议服务）/ `同编码副本`（同一单内同编码多行，做法见 [references/content-check.md](references/content-check.md)）/ `清单档位`（清单型报价单按产品目录规格列行、没有 aiCode）/ `分享链接`（服务端本身无 aiCode 的分享链接产品）。缺这一项 validate 直接拒（`services[N] has no ai_code: add manual_reason …`），build 退出码 2/4、不出文档；build 会把人工行清单打印出来，交付回复里逐条说明哪些是官网服务、哪些是人工行。
+
+**整单全是人工行时还要整体声明**：所有行都没有 `ai_code` → 必须在 `_meta.manual_rows` 写明 `scenario`（上面五类之一），否则 validate 拒绝——「ai_code 全部置 null + 删 `query_result_file`」这条绕过通路就是靠这一项封堵的。**只有 `scenario: 同编码副本` 要求 `source_query` 指向真实存在、且覆盖这些编码的完整查询结果**：
+
+```json
+"_meta": {"schema_version": 2, "manual_rows": {"scenario": "同编码副本", "source_query": "queried_services.json"}}
+```
 
 **核对对齐技巧与同编码双规格（详见 [references/content-check.md](references/content-check.md)）**：
 

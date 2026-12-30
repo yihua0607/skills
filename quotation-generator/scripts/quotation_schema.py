@@ -4,7 +4,11 @@ import json
 import os
 import re
 
-from scripts.quotation_common import parse_money_int
+from scripts.quotation_common import (
+    MANUAL_REASONS,
+    looks_like_official_code,
+    parse_money_int,
+)
 
 AI_CODE_RE = re.compile(r'^.+-\d{19}$')
 TOP_LEVEL_FIELDS = {
@@ -12,7 +16,7 @@ TOP_LEVEL_FIELDS = {
 }
 META_FIELDS = {
     'schema_version', 'description', 'applicable_entity', 'query_result_file',
-    'source_currency', 'target_currency', 'exchange_rates',
+    'source_currency', 'target_currency', 'exchange_rates', 'manual_rows',
 }
 QUOTE_META_FIELDS = {
     'title_line1', 'title_line2', 'quote_date', 'customer_name', 'contact_name',
@@ -23,7 +27,7 @@ QUOTE_META_FIELDS = {
 }
 SERVICE_FIELDS = {
     'line_id', 'ai_code', 'code', 'name', 'category', 'quantity', 'unit', 'days',
-    'price', 'note', 'fees', 'process', 'deliverables', 'documents',
+    'price', 'note', 'fees', 'process', 'deliverables', 'documents', 'manual_reason',
 }
 FEE_FIELDS = {'include', 'exclude', 'note'}
 
@@ -212,6 +216,30 @@ def validate_service(service, index, errors, warnings):
             if not AI_CODE_RE.fullmatch(ai_code):
                 errors.append(f'{path}.ai_code is not a complete aiCode: {ai_code}')
 
+    # ── 人工行留痕（2026-12-12）：没有 aiCode 的行必须写明属于哪一类人工行 ──
+    # 目的：堵住「ai_code 置 null + 删 query_result_file」这条把内容核对与 aiCode 门禁
+    # 一起关掉的静默通路。逐行写原因，整单全人工行时再由 _meta.manual_rows 统一声明。
+    manual_reason = service.get('manual_reason')
+    if manual_reason is not None:
+        if not isinstance(manual_reason, str) or manual_reason.strip() not in MANUAL_REASONS:
+            errors.append(
+                f'{path}.manual_reason must be one of {"/".join(MANUAL_REASONS)} when provided'
+            )
+            manual_reason = None
+        else:
+            manual_reason = manual_reason.strip()
+    if ai_code is None:
+        if manual_reason is None:
+            errors.append(
+                f'{path} has no ai_code: add `manual_reason` '
+                f'({"/".join(MANUAL_REASONS)}) to declare why this row is manual. '
+                f'官网服务必须用 aiCode 出单，不得为了跳过内容核对而置空 ai_code。'
+            )
+    elif manual_reason is not None:
+        warnings.append(
+            f'{path}.manual_reason 已忽略：该行有 aiCode，按官网内容核对（旧数据里遗留的说明可删掉）'
+        )
+
     category = service.get('category')
     if category is not None:
         if not isinstance(category, str):
@@ -260,15 +288,92 @@ def validate_service(service, index, errors, warnings):
         'display_name': f'{name}×{quantity}' if quantity > 1 else name,
         'category': category, 'quantity': quantity, 'unit': unit, 'days': days,
         'price': f'{price_int:,}', 'price_int': price_int, 'note': note,
+        'manual_reason': manual_reason,
         'fees': {'include': include, 'exclude': exclude, 'note': fee_note.strip()},
         'process': process, 'deliverables': deliverables, 'documents': documents,
     }
+
+
+def resolve_query_path(name, data_path):
+    """把查询结果文件名解析成可读路径。
+
+    优先数据文件同目录；找不到再回落到 skill 自带的 `examples/`（示例数据用
+    `queried_services.sample.json` 声明同编码副本，复制到别处也能校验）。
+    """
+    text = str(name or '').strip()
+    if not text:
+        return text
+    if os.path.isabs(text):
+        return text
+    candidates = []
+    if data_path:
+        candidates.append(os.path.join(os.path.dirname(os.path.abspath(data_path)), text))
+    candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                   'examples', os.path.basename(text)))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return candidates[0] if candidates else text
 
 
 def validate_source_data(data, data_path, services, errors, warnings):
     """Cross-check quoted services against the fetch output named in _meta."""
     meta = data.get('_meta') if isinstance(data.get('_meta'), dict) else {}
     relative = meta.get('query_result_file')
+
+    # ── 人工行留痕（2026-12-12）──
+    # 原先「ai_code 全置 null + 删 query_result_file」能静默关掉 aiCode 门禁与内容核对。
+    # 现在：① 每行写 manual_reason；② 整单全是人工行时还要在 _meta.manual_rows 整体声明场景；
+    # ③ 「同编码副本」必须有 source_query 且覆盖这些编码。
+    manual_rows = meta.get('manual_rows')
+    if manual_rows is not None and not isinstance(manual_rows, dict):
+        errors.append('_meta.manual_rows must be an object when provided')
+        manual_rows = None
+    info = manual_rows if isinstance(manual_rows, dict) else {}
+    scenario = info.get('scenario')
+    if scenario is not None and scenario not in MANUAL_REASONS:
+        errors.append(
+            f'_meta.manual_rows.scenario must be one of {"/".join(MANUAL_REASONS)} when provided'
+        )
+        scenario = None
+    declared_replica = [
+        service.get('code') for service in services
+        if service.get('manual_reason') == '同编码副本' and not service.get('ai_code')
+    ]
+    all_manual = bool(services) and all(not service.get('ai_code') for service in services)
+    if all_manual and scenario is None:
+        errors.append(
+            '本单所有服务行都没有 aiCode：请在 _meta.manual_rows 声明 '
+            f'{{"scenario": "<{"/".join(MANUAL_REASONS)}>", "source_query": "…"}}，'
+            '并给每行写 manual_reason。官网服务请改用 aiCode 出单。'
+        )
+    if declared_replica:
+        if scenario != '同编码副本':
+            errors.append(
+                '_meta.manual_rows.scenario must be "同编码副本" when any service has '
+                'manual_reason="同编码副本"'
+            )
+        source_query = info.get('source_query')
+        if not isinstance(source_query, str) or not source_query.strip():
+            errors.append(
+                '_meta.manual_rows.source_query is required: 指向本次（或最近一次）完整查询结果文件，'
+                '作为同编码副本的核对依据'
+            )
+        else:
+            probe = resolve_query_path(source_query, data_path)
+            try:
+                with open(probe, 'r', encoding='utf-8') as handle:
+                    payload = json.load(handle)
+                codes = {str(x.get('服务编码')) for x in (payload.get('services') or [])}
+            except (OSError, ValueError) as exc:
+                errors.append(f'Cannot read _meta.manual_rows.source_query: {probe}: {exc}')
+            else:
+                missing = sorted({c for c in declared_replica if c and c not in codes})
+                if missing:
+                    errors.append(
+                        '_meta.manual_rows.source_query 未覆盖同编码副本的编码：' + ', '.join(missing)
+                    )
+
     if not relative:
         if any(service.get('ai_code') is not None for service in services):
             errors.append(
