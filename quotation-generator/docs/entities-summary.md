@@ -42,6 +42,6 @@
 - `slf`：SLF / SLF律所 / 印尼律所 / 泛亚律所 / 泛亚律师事务所 / SEA LAW FIRM / Hukum SEA Firma / slf
 - `stc`：STC / STC财税 / 丝路财税 / 思路财税 / SHM TAX CONSULTING / PT SHM TAX CONSULTING / PT. SHM TAX CONSULTING / stc
 - `thailand`：泰国 / 曼谷 / 曼谷山海图 / SHAN HAI MAP (THAILAND) / thailand
-- `vietnam`：越南 / 越南山海图 / SHANHAIMAP VIET NAM / SHANHAIMAP VIỆT NAM / vietnam
+- `vietnam`：越南 / 越南山海图 / 河内公司 / 胡志明公司 / 胡志明市公司 / SHANHAIMAP VIET NAM / SHANHAIMAP VIỆT NAM / vietnam
 - `egypt`：埃及 / 埃及山海图 / SHAN HAI MAP FOR CONSULTING / egypt
 - `malaysia`：马来西亚 / 大马 / 马来西亚山海图 / SHANHAIMAP SDN. BHD. / malaysia

@@ -642,17 +642,21 @@
     "aliases": [
       "越南",
       "越南山海图",
+      "河内公司",
+      "胡志明公司",
+      "胡志明市公司",
       "SHANHAIMAP VIET NAM",
       "SHANHAIMAP VIỆT NAM",
       "vietnam"
     ],
     "header_image": {
-      "file": "页眉-SHM越南胡志明市公司.png",
+      "file": "页眉-SHM越南公司.png",
+      "body_top_mm": 38.0,
       "bbox_px": [
-        137,
-        115,
-        3393,
-        447
+        0,
+        16,
+        1700,
+        259
       ]
     },
     "vat_rate": 0.08,

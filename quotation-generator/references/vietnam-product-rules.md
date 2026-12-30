@@ -4,7 +4,7 @@
 
 ## 主体
 
-- `vietnam` = SHANHAIMAP VIETNAM COMPANY LIMITED，页眉配置是**胡志明市公司**图（`页眉-SHM越南胡志明市公司.png`）。客户说「胡志明」就是它；河内主体目前没有单独 key，不要自行换页眉或另造主体。
+- 河内公司和胡志明公司（含胡志明市公司）的报价单均使用 `vietnam` 配置，统一采用 `页眉-SHM越南公司.png`，不按城市切换页眉。
 - 币种：`VND / RMB / USD`（本币 + CNY + USD，外币只认这两档）。VAT 8%（`vat_rate: 0.08`），报价单汇总自动出「增值税 8%」行。
 - 银行：本币 104 799 1200 (VND)，USD/RMB 同走外币账户 104 799 1540，SWIFT BFTVVNVX（按 `bank_lines_by_currency` 自动选，不要手写）。
 - 折 USD 用本次记录的 `rateToUsd`（1 USD = N VND），折 RMB 用 `rateToCny`；汇率只留档，客户可见单不出现折算说明。

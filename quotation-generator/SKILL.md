@@ -247,7 +247,7 @@ stdout 必须原样存为 `queried_services.json`（不得混入 stderr），它
 
 **马来西亚口径**：主体 `malaysia` = SHANHAIMAP SDN. BHD.，MYR/RMB/USD，`vat_rate` 8% 税行标签「销售与服务税」；常见服务标准价与工时（MY0503 社保账户注册 1,200/次/13 工作日、MY0507 员工工资计算及维护 250/月/6 工作日、MY0109 公司变更（董事）200/次/2 工作日、MY0107 公司变更（营业地址、经营范围）800/次/16 工作日）、只有「费用不含」的服务要补 include 等陷阱见 [references/malaysia-product-rules.md](references/malaysia-product-rules.md)。
 
-**越南口径**：主体 `vietnam` 用胡志明市页眉、VAT 8%、VND/RMB/USD；VN1402 银行开户是「基本账户 / 投资账户」两档（两个都要时一码一行加后缀；用户只给一个码时**按价格判档**：约 3.5M VND＝基本账户、约 5M VND＝投资账户，两档的 API 名称完全一样）、VN1405 海牙认证是「大陆文件 / 非大陆文件」两档（价差明显，另一档要在交付回复里点出来）、VN0101 按「省份×办理时间」分档；「个人控股」只在 `note` 写明，资料两套都要保留。详见 [references/vietnam-product-rules.md](references/vietnam-product-rules.md)。
+**越南口径**：河内公司和胡志明公司均用主体 `vietnam` 的统一页眉 `页眉-SHM越南公司.png`、VAT 8%、VND/RMB/USD；VN1402 银行开户是「基本账户 / 投资账户」两档（两个都要时一码一行加后缀；用户只给一个码时**按价格判档**：约 3.5M VND＝基本账户、约 5M VND＝投资账户，两档的 API 名称完全一样）、VN1405 海牙认证是「大陆文件 / 非大陆文件」两档（价差明显，另一档要在交付回复里点出来）、VN0101 按「省份×办理时间」分档；「个人控股」只在 `note` 写明，资料两套都要保留。详见 [references/vietnam-product-rules.md](references/vietnam-product-rules.md)。
 
 忽略 API 中的付款、退款/售后和发票条款。`notes` 不得包含「上述办理时间不包括收集材料……」样板免责声明；直接删除，不要改写。**接口「备注」节写进 `services[].fees.note`（build 在费用清单下渲染成「备注：」；「基础信息」节写进行 `note`）**——备注节里的同款「上述办理时间不包括…」免责声明（越南 VN0701 的第 1 条）同样会被 `verify_quotation.py` 判失败（「备注中出现办理时间免责声明」）：删掉那一条、余下条目顺着重新编号（`1.` `2.`），其余备注原文保留。详细原因见 [references/edge-cases.md](references/edge-cases.md)。
 
