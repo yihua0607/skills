@@ -20,6 +20,11 @@ import json
 import pathlib
 import re
 import sys
+
+if __package__:
+    from .query_source import checked_path, read_query
+else:
+    from query_source import checked_path, read_query
 import unicodedata
 
 # 小节标题本身不算条目（历史块有时把标题也当一条资料）
@@ -115,33 +120,32 @@ def main():
                     help='查询结果允许的最大时长（小时，默认 24）；官网内容常更新，超时须重新 fetch')
     args = ap.parse_args()
 
-    p = pathlib.Path(args.data)
-    if not p.exists():
-        print(f'❌ 找不到 {p}')
+    try:
+        p = checked_path(args.data)
+        data = json.loads(p.read_text(encoding='utf-8'))
+        qrf = (data.get('_meta') or {}).get('query_result_file')
+        if not qrf:
+            raise ValueError('_meta.query_result_file 缺失，无法核对本次接口内容')
+        payload, fetched = read_query(qrf, p)
+        qp = pathlib.Path(qrf)
+        api = {s['服务编码']: s for s in payload['services']}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f'❌ 无法读取本单查询结果：{exc}')
         return 2
-    data = json.load(open(p))
-    meta = data.get('_meta') or {}
-    qrf = meta.get('query_result_file')
-    if not qrf:
-        print('❌ _meta.query_result_file 缺失，无法核对本次接口内容')
-        return 2
-    qp = p.parent / qrf
-    if not qp.exists():
-        print(f'❌ 找不到接口结果文件 {qp}（应当与 quotation.json 同目录）')
-        return 2
-    api = {s['服务编码']: s for s in json.load(open(qp)).get('services', [])}
 
-    # ── 新鲜度：官网内容经常更新，旧查询结果不得用来出单 ──
     import time
-    age_h = (time.time() - qp.stat().st_mtime) / 3600.0
-    fresh_fail = age_h > args.max_age_hours
-    stamp = time.strftime('%Y-%m-%d %H:%M', time.localtime(qp.stat().st_mtime))
+    if not 0 < args.max_age_hours <= 24:
+        ap.error('核对时限必须大于 0 且不超过 24 小时')
+    age_h = (time.time() - fetched) / 3600.0
+    fresh_fail = age_h > args.max_age_hours or age_h < -1/60
+    time_label = '接口查询时间' if '_query_meta' in payload else '旧格式文件修改时间'
+    stamp = time.strftime('%Y-%m-%d %H:%M', time.localtime(fetched))
     if fresh_fail:
         print(f'❌ 查询结果不是本次拉取的：{qp.name} 生成于 {stamp}（{age_h:.1f} 小时前，'
               f'超过 {args.max_age_hours:g} 小时上限）')
         print('   官网内容经常更新，请重新执行 fetch_services.py 拉取最新服务内容后再出单。\n')
     else:
-        print(f'查询结果拉取时间 {stamp}（{age_h:.1f} 小时前，在 {args.max_age_hours:g} 小时内）✅\n')
+        print(f'{time_label} {stamp}（{age_h:.1f} 小时前，在 {args.max_age_hours:g} 小时内）✅\n')
 
     fails, warns = [], []
     if fresh_fail:
@@ -154,6 +158,9 @@ def main():
         if not src:
             fails.append(f'{code} 在本次接口结果里找不到该编码')
             print('    ❌ 本次接口结果里没有这个编码，无法核对')
+            continue
+        if not str(src.get('服务内容') or '').strip():
+            fails.append(f'{code} 服务详情为空')
             continue
         exp = parse(src['服务内容'])
 

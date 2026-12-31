@@ -7,6 +7,7 @@ the detection both have to survive that without the quotation printing a name th
 bank would reject.
 """
 import json
+import re
 import copy
 import os
 import subprocess
@@ -21,6 +22,7 @@ if SKILL_ROOT not in sys.path:
     sys.path.insert(0, SKILL_ROOT)
 
 from scripts.verify_quotation import (
+    check_bank_block,
     company_names_match,
     detect_entity,
     find_bank_info_section,
@@ -28,7 +30,8 @@ from scripts.verify_quotation import (
 )
 from scripts.generate_bank_reference import render_bank_reference
 from scripts.generate_entities_summary import render_entities_summary
-from scripts.quotation_common import load_entity_config_with_meta, validate_entity_configs
+from scripts.quotation_common import (load_entity_config_with_meta, validate_entity_configs,
+                                      resolve_bank_account, bank_field)
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 
@@ -390,3 +393,112 @@ class TestCurrencyAccountLabels(unittest.TestCase):
         self.assertNotIn('(USD)', rmb)
         # VND 是另一个账号，别被上面的共用带偏。
         self.assertIn('104 799 1200', '\n'.join(by_currency['VND']))
+
+
+class TestBankGuards(unittest.TestCase):
+    def setUp(self):
+        self.cfg = _entity_config()
+
+    def test_all_existing_currency_blocks_and_single_field_mutations(self):
+        for key, cfg in self.cfg.items():
+            if key.startswith('_'):
+                continue
+            for cur in cfg['allowed_currencies']:
+                with self.subTest(entity=key, currency=cur):
+                    expected = cfg.get('bank_lines_by_currency', {}).get(cur, cfg['bank_lines'])
+                    self.assertEqual(resolve_bank_account(cfg, cur), expected)
+                    self.assertFalse(check_bank_block(_bank_section(*expected), cfg, cur))
+                    for i in range(len(expected)):
+                        altered = expected.copy()
+                        altered[i] += '0'
+                        self.assertTrue(check_bank_block(_bank_section(*altered), cfg, cur))
+                        del altered[i]
+                        self.assertTrue(check_bank_block(_bank_section(*altered), cfg, cur))
+
+    def test_missing_map_never_uses_default(self):
+        cfg = self.cfg['jakarta']
+        del cfg['bank_lines_by_currency']['RMB']
+        with self.assertRaises(ValueError):
+            resolve_bank_account(cfg, 'RMB')
+        self.assertTrue(validate_entity_configs(self.cfg))
+
+    def test_new_currency_not_automatically_shared(self):
+        cfg = self.cfg['xian']
+        cfg['allowed_currencies'].append('IDR')
+        with self.assertRaises(ValueError):
+            resolve_bank_account(cfg, 'IDR')
+        self.assertTrue(validate_entity_configs(self.cfg))
+
+    def test_conflicting_assignment(self):
+        self.cfg['jakarta']['bank_lines_currencies'] = ['IDR']
+        self.assertTrue(validate_entity_configs(self.cfg))
+
+    def test_singapore_must_have_both_accounts(self):
+        cfg = self.cfg['singapore']
+        cfg['bank_lines'] = [x for x in cfg['bank_lines'] if not x.startswith('SGD Current Account')]
+        self.assertTrue(validate_entity_configs(self.cfg))
+
+    def test_foreign_holder_limited_to_declared_currency(self):
+        cfg = self.cfg['slf']
+        del cfg['bank_holder_by_currency']['USD']
+        with self.assertRaises(ValueError):
+            resolve_bank_account(cfg, 'USD')
+        self.assertTrue(resolve_bank_account(cfg, 'RMB'))
+
+    def test_invalid_accounts_and_missing_fields(self):
+        cfg = self.cfg['jakarta']
+        block = cfg['bank_lines_by_currency']['IDR']
+        for value in ('', '000 000', '123x', '001234 (USD)'):
+            block[2] = '银行账号：' + value
+            with self.assertRaises(ValueError):
+                resolve_bank_account(cfg, 'IDR')
+        block[2] = '银行账号：0123456789'
+        self.assertEqual(bank_field('银行账号：0123 456 789')[1], '0123456789')
+        for index in (0, 1, 2, 3):
+            old = block.pop(index)
+            with self.assertRaises(ValueError):
+                resolve_bank_account(cfg, 'IDR')
+            block.insert(index, old)
+
+    def test_missing_extra_duplicate_and_wrong_accounts(self):
+        cfg = self.cfg['jakarta']
+        lines = cfg['bank_lines_by_currency']['USD']
+        for paras in ([], _bank_section(), _bank_section(*lines, lines[2]),
+                      _bank_section(*lines) * 2, _bank_section(*cfg['bank_lines']),
+                      _bank_section(*lines, '8.保密义务', '银行账号：00000123')):
+            self.assertTrue(check_bank_block(paras, cfg, 'USD'))
+
+    def test_leading_zero_and_spacing(self):
+        cfg = self.cfg['jakarta']
+        block = cfg['bank_lines_by_currency']['IDR']
+        block[2] = '银行账号：0123456789'
+        for value, ok in [('0123 456 789', True), ('123456789', False),
+                          ('01234567890', False), ('0123456788', False)]:
+            altered = block.copy()
+            altered[2] = '银行账号：' + value
+            self.assertEqual(not check_bank_block(_bank_section(*altered), cfg, 'IDR'), ok)
+
+    def test_docx_rejects_wrong_account_even_if_holder_and_totals_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, doc = TestPerCurrencyAccountInGeneratedDocx()._build('IDR', tmp)
+            with zipfile.ZipFile(doc) as z:
+                files = {k: z.read(k) for k in z.namelist()}
+            key = 'word/document.xml'
+            original = files[key]
+            line = self.cfg['jakarta']['bank_lines_by_currency']['IDR'][2]
+            number = bank_field(line)[1]
+            other = bank_field(self.cfg['jakarta']['bank_lines_by_currency']['USD'][2])[1]
+            for value, ok in [('0'*len(number), False), (other, False), ('', False),
+                              (number+'0', False), (number[:-1], False),
+                              (number[:3]+' '+number[3:], True),
+                              (number[:3]+'</w:t></w:r><w:r><w:t>'+number[3:], True)]:
+                files[key] = original.replace(number.encode(), value.encode(), 1)
+                self.assertNotEqual(files[key], original)
+                with zipfile.ZipFile(doc, 'w') as out:
+                    for k, v in files.items():
+                        out.writestr(k, v)
+                result = _run('verify_quotation.py',
+                              ['--input', doc, '--data', data, '--entity', 'jakarta'])
+                self.assertEqual(result.returncode, 0 if ok else 1, result.stdout)
+                if not ok:
+                    self.assertIn('银行账号', result.stdout)

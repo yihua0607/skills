@@ -42,6 +42,7 @@ _SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SKILL_DIR not in sys.path:
     sys.path.insert(0, _SKILL_DIR)
 
+from scripts.query_source import read_query
 from scripts.quotation_common import (
     CURRENCIES,
     currency_symbol,
@@ -287,8 +288,7 @@ def batch_convert(query_result_path: str, to_currency: str) -> list:
     人民币/美元）时返回错误，提示向用户索取汇率。
     """
     try:
-        with open(query_result_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
+        data, _ = read_query(query_result_path, fresh=True)
     except Exception as exc:
         return [{'error': f'Cannot read query result file: {exc}'}]
 

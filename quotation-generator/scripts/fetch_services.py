@@ -18,6 +18,12 @@ import urllib.request
 import urllib.error
 import time
 from collections import Counter
+from pathlib import Path
+
+if __package__:
+    from .query_source import metadata, read_query, checked_path
+else:
+    from query_source import metadata, read_query, checked_path
 
 
 ENDPOINT = "https://server.shanhaimap.com/apis/jeecg-app/app/product/aiCode/resolve"
@@ -153,6 +159,11 @@ def parse_ai_codes(values):
     return parsed
 
 
+class BatchError(Exception):
+    def __init__(self, payload):
+        self.payload = payload
+
+
 def _request_services_once(ai_codes):
     """POST to the resolve endpoint with retry logic.
 
@@ -162,8 +173,7 @@ def _request_services_once(ai_codes):
       - services: list of normalized records
       - errors: list of error descriptions (if any failures)
 
-    On complete network failure, outputs structured error JSON to stdout
-    before exiting, so the Agent can parse it programmatically.
+    Raise BatchError on network failure so successful batches are retained.
     """
     body = json.dumps({"aiCodes": ",".join(ai_codes)}, ensure_ascii=False).encode("utf-8")
     request = urllib.request.Request(
@@ -228,18 +238,25 @@ def _request_services_once(ai_codes):
             "message": failure_message,
         }],
     }
-    json.dump(error_output, sys.stdout, ensure_ascii=False, indent=2)
-    print()
-    sys.exit(1)
+    raise BatchError(error_output)
 
 
-def request_services(ai_codes):
+def request_services(ai_codes, preserve=False):
     """Query all aiCodes in batches of at most 20 and merge API results."""
     batches = []
     for batch_index, start in enumerate(
             range(0, len(ai_codes), MAX_AI_CODES_PER_REQUEST), start=1):
         chunk = ai_codes[start:start + MAX_AI_CODES_PER_REQUEST]
-        payload = _request_services_once(chunk)
+        try:
+            payload = _request_services_once(chunk)
+        except BatchError as exc:
+            if preserve and len(ai_codes) <= MAX_AI_CODES_PER_REQUEST:
+                raise
+            if len(ai_codes) <= MAX_AI_CODES_PER_REQUEST:
+                json.dump(exc.payload, sys.stdout, ensure_ascii=False, indent=2)
+                print()
+                sys.exit(1)
+            payload = exc.payload
         result = payload.get('result')
         if isinstance(result, dict) and isinstance(result.get('items'), list):
             batch_items = result['items']
@@ -251,6 +268,9 @@ def request_services(ai_codes):
                 'data': result,
             }]
         else:
+            batch_items = []
+        if payload.get('success') is not True:
+            # Never promote records returned by a failed batch to valid cache entries.
             batch_items = []
         batches.append({
             'batch': batch_index,
@@ -266,7 +286,7 @@ def request_services(ai_codes):
     failure_messages = []
     first_failure_code = None
     for batch in batches:
-        if batch['success'] is False:
+        if batch['success'] is not True:
             failure_messages.append(
                 f"batch {batch['batch']}: {batch['message'] or 'unknown error'}")
             if first_failure_code is None:
@@ -315,14 +335,52 @@ def normalize_record(query_ai_code, ok, message, record, original_input=None):
     }
 
 
+def resume_records(path, requested):
+    previous, _ = read_query(path, partial=True, fresh=True)
+    if previous.get('success') is not False or not previous.get('partial_failure'):
+        raise ValueError('仅可续查当前报价中部分失败的查询文件')
+    rows = previous['services']
+    counts = Counter(r.get('原始输入') for r in rows)
+    kept = {}
+    for r in rows:
+        full = r.get('原始输入')
+        if (full in requested and counts[full] == 1 and r.get('查询成功') is True
+                and r.get('服务内容') and r.get('服务编码')
+                and str(r.get('查询aiCode')) in (full, full.rsplit('-', 1)[1])):
+            kept[full] = r
+    return kept, previous['_query_meta']
+
+
 def main():
     parser = argparse.ArgumentParser(description="Fetch and normalize ShanhaiMap service data.")
     parser.add_argument("ai_code", nargs="+", help="One or more values like 服务名-19位编码.")
+    parser.add_argument('--resume', help='上次部分失败的查询文件，仍须传本单完整的目标编码列表')
+    parser.add_argument('--allow-subset', action='store_true',
+                        help='用户明确要求只保留部分项目时允许缩减续查清单')
+    parser.add_argument('--workdir', help='将本次查询绑定到报价工作目录')
     args = parser.parse_args()
 
     try:
         parsed_ai_codes = parse_ai_codes(args.ai_code)
-    except ValueError as exc:
+        meta = metadata()
+        kept = {}
+        meta['requested'] = parsed_ai_codes
+        if args.workdir:
+            directory = checked_path(Path(args.workdir) / 'queried_services.json').parent
+            meta['workdir'] = str(directory)
+        if args.resume:
+            if not args.workdir or checked_path(args.resume).parent != directory:
+                raise ValueError('续查必须指定 --workdir 且查询文件必须在本单目录')
+            kept, old = resume_records(args.resume, parsed_ai_codes)
+            if old.get('workdir') != str(directory):
+                raise ValueError('续查文件未绑定本单目录')
+            if not args.allow_subset and (len(parsed_ai_codes) < len(old.get('requested', ()))
+                    or not set(old.get('retained_codes', ())).issubset(parsed_ai_codes)):
+                raise ValueError('不得静默删减原报价服务，请补齐完整清单')
+            if kept:
+                meta['resumed_from'] = old['request_id']
+                meta['fetched_at'] = old['fetched_at']  # oldest retained result wins
+    except (ValueError, OSError) as exc:
         output = {
             "success": False,
             "code": -2,
@@ -340,7 +398,17 @@ def main():
         original_by_code[parsed] = parsed
         suffix = parsed.rsplit('-', 1)[-1]
         original_by_code[suffix] = parsed
-    payload = request_services(parsed_ai_codes)
+    missing = [c for c in parsed_ai_codes if c not in kept]
+    if missing and kept:
+        # Single-batch network errors must not discard the retained entries.
+        try:
+            payload = request_services(missing, preserve=True)
+        except BatchError as exc:
+            payload = exc.payload
+    elif missing:
+        payload = request_services(missing)
+    else:
+        payload = {'success': True, 'code': 200, 'message': 'ok'}
 
     # Check for partial failures
     services = [
@@ -348,6 +416,14 @@ def main():
         for query_ai_code, ok, message, record in iter_service_records(payload)
     ]
 
+    services.extend(kept.values())
+    order = {c: i for i, c in enumerate(parsed_ai_codes)}
+    services.sort(key=lambda row: order.get(row.get('原始输入'), len(order)))
+    for row in services:
+        detail = row.get('服务内容') or ''
+        if row.get('查询成功') and (not detail.strip() or detail.strip(' 。！.！*\n') == '点击对应规格查看业务完整详情'):
+            row['查询成功'] = False
+            row['查询消息'] = '服务详情为空或仅有引导语，请核对编码'
     failed_services = [s for s in services if s.get("查询成功") is not True]
     has_item_failure = bool(failed_services)
     top_level_failure = payload.get("success") is False
@@ -390,7 +466,10 @@ def main():
     if coverage_failure:
         print('❌ aiCode 请求与返回结果不一致，已中断报价单生成', file=sys.stderr)
 
+    meta['retained_codes'] = [r.get('原始输入') for r in services
+                              if r.get('查询成功') is True and r.get('原始输入')]
     output = {
+        "_query_meta": meta,
         "success": False if should_abort else payload.get("success"),
         "code": payload.get("code"),
         "message": payload.get("message") or ("未查询到任何服务" if no_services else None),

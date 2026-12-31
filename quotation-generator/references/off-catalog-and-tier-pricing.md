@@ -26,9 +26,9 @@ curl -s "https://server.shanhaimap.com/apis/jeecg-app/app/product/queryById?id=<
 
 ## 二、官网无编码的行（人工行）
 
-**先找 aiCode**：扫全站历史 `quotation*.json` 取该 `code` 的最新 aiCode 试 fetch（有价格/内容就对得上）。仍过期或无此产品时，才走人工行：
+官网编码失效时请用户补码。仅在产品本身无官网编码时按人工行处理。
 
-1. 把这条服务写进本次 `queried_services.json` 的 `services`（`查询aiCode` 用占位串如 `签证加急-0000000000000000001`，`服务编码` 用 `JJ01`/`FEE01` 这类自编号），`_meta.query_result_file` 指向它——**留空或指向不存在的文件，validate 直接报「Cannot read」**。行上写 `manual_reason`（口径见 主文件 人工行表）。
+1. 人工服务仅写入 quotation.json，记录实际来源和人工原因。不得向查询结果插入占位编码或伪造官网服务。
 2. **`服务内容` 必须写成 `check_service_content.parse()` 吃得下的逐行格式**，否则 build 报「流程与接口内容不一致 / 所需资料与接口内容不一致」：
 
 ```
@@ -56,10 +56,10 @@ curl -s "https://server.shanhaimap.com/apis/jeecg-app/app/product/queryById?id=<
 
 ## 三、追加手工行的脚本要幂等
 
-`make_quotation.py` 若「每次运行都往 `queried_services.json` 里 append 一条手工行」，重跑一次就会变成两行、小计翻倍（build / verify 全绿，因为单内自洽）。append 前先按 `服务编码` 过滤掉旧条目：
+`make_quotation.py` 若「每次运行都往 `quotation.json` 里 append 一条手工行」，重跑一次就会变成两行、小计翻倍（build / verify 全绿，因为单内自洽）。append 前先按 `服务编码` 过滤掉旧条目：
 
 ```python
-Q['services'] = [x for x in Q['services'] if x['服务编码'] != 'JJ02']
+quotation['services'] = [x for x in quotation['services'] if x['code'] != 'JJ02']
 ```
 
 ## 四、查 UAT（测试）环境的服务信息
@@ -90,4 +90,4 @@ curl -s "$BASE/apis/jeecg-app/app/product/queryById?id=<产品id>" -o uat_prod.j
 
 ## 六、口径 `N 条`／`N 个` 的读法
 
-「N 条」= N juta = Rp N,000,000。用户可能写成「142，560，000条」「360条」：带三位分节的长数字以**数字本身**为准（Rp142,560,000），「360条」= Rp360,000,000。一条服务同时给了总价和单价（「1500美金/份 × 6 份」）时 `price` 写合计、单价写进 `note`。价格与期间（几年）对不上时不要静默取一种：按最合理的读法出单，交付回复里一行一条写清「我按 X 理解，不对告诉我」，例如「3 年 × 120,000,000 → 合计 360,000,000」。
+「N 条」= N juta = Rp N,000,000。用户可能写成「142，560，000条」「360条」：带三位分节的长数字以**数字本身**为准（Rp142,560,000），「360条」= Rp360,000,000。用户明确给出单价及数量（「1500美金/份 × 6 份」）时 `price` 写合计 9,000 美元，单价可写入 `note_prefix`。用户指定打包总价时直接用总价。单价、数量、总价不一致或计价单位不清时，先确认，不猜价。

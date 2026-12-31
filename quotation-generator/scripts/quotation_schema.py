@@ -1,9 +1,11 @@
 """Validate the v2 quotation schema: one flat service is one source of truth."""
 import difflib
+from scripts.query_source import read_query, query_path
 import json
 import os
 import re
 
+from scripts.service_note import summarize
 from scripts.quotation_common import (
     MANUAL_REASONS,
     looks_like_official_code,
@@ -27,7 +29,7 @@ QUOTE_META_FIELDS = {
 }
 SERVICE_FIELDS = {
     'line_id', 'ai_code', 'code', 'name', 'category', 'quantity', 'unit', 'days',
-    'price', 'note', 'fees', 'process', 'deliverables', 'documents', 'manual_reason',
+    'price', 'note', 'note_mode', 'note_prefix', 'fees', 'process', 'deliverables', 'documents', 'manual_reason',
 }
 FEE_FIELDS = {'include', 'exclude', 'note'}
 
@@ -204,7 +206,15 @@ def validate_service(service, index, errors, warnings):
     name = require_text(service, 'name', path, errors)
     unit = require_text(service, 'unit', path, errors)
     days = require_text(service, 'days', path, errors)
-    note = require_text(service, 'note', path, errors)
+    mode = service.get('note_mode', 'auto')
+    prefix = service.get('note_prefix', '')
+    if mode not in ('auto', 'manual') or not isinstance(prefix, str):
+        errors.append(f'{path}: note_mode must be auto/manual and note_prefix must be text')
+        prefix = ''
+    if mode == 'auto' and service.get('ai_code') and not service.get('note', ''):
+        note = ''
+    else:
+        note = require_text(service, 'note', path, errors)
 
     ai_code = service.get('ai_code')
     if ai_code is not None:
@@ -280,40 +290,20 @@ def validate_service(service, index, errors, warnings):
     process = require_text_list(service, 'process', path, errors)
     deliverables = require_text_list(service, 'deliverables', path, errors)
     documents = require_text_list(service, 'documents', path, errors)
-    if name and len(note) < 40:
-        warnings.append(f'{path}.note is short; confirm it contains enough basic information')
 
     return {
         'line_id': line_id, 'ai_code': ai_code, 'code': code, 'name': name,
         'display_name': f'{name}×{quantity}' if quantity > 1 else name,
         'category': category, 'quantity': quantity, 'unit': unit, 'days': days,
         'price': f'{price_int:,}', 'price_int': price_int, 'note': note,
-        'manual_reason': manual_reason,
+        'manual_reason': manual_reason, 'note_mode': mode, 'note_prefix': clean_text_field(prefix),
         'fees': {'include': include, 'exclude': exclude, 'note': fee_note.strip()},
         'process': process, 'deliverables': deliverables, 'documents': documents,
     }
 
 
 def resolve_query_path(name, data_path):
-    """把查询结果文件名解析成可读路径。
-
-    优先数据文件同目录；找不到再回落到 skill 自带的 `examples/`（示例数据用
-    `queried_services.sample.json` 声明同编码副本，复制到别处也能校验）。
-    """
-    text = str(name or '').strip()
-    if not text:
-        return text
-    if os.path.isabs(text):
-        return text
-    candidates = []
-    if data_path:
-        candidates.append(os.path.join(os.path.dirname(os.path.abspath(data_path)), text))
-    candidates.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                                   'examples', os.path.basename(text)))
-    for candidate in candidates:
-        if os.path.exists(candidate):
-            return candidate
-    return candidates[0] if candidates else text
+    return str(query_path(name, data_path, sample=True))
 
 
 def validate_source_data(data, data_path, services, errors, warnings):
@@ -360,13 +350,11 @@ def validate_source_data(data, data_path, services, errors, warnings):
                 '作为同编码副本的核对依据'
             )
         else:
-            probe = resolve_query_path(source_query, data_path)
             try:
-                with open(probe, 'r', encoding='utf-8') as handle:
-                    payload = json.load(handle)
+                payload, _ = read_query(source_query, data_path, sample=True)
                 codes = {str(x.get('服务编码')) for x in (payload.get('services') or [])}
             except (OSError, ValueError) as exc:
-                errors.append(f'Cannot read _meta.manual_rows.source_query: {probe}: {exc}')
+                errors.append(f'Cannot read _meta.manual_rows.source_query: {source_query}: {exc}')
             else:
                 missing = sorted({c for c in declared_replica if c and c not in codes})
                 if missing:
@@ -386,22 +374,12 @@ def validate_source_data(data, data_path, services, errors, warnings):
     if not data_path:
         warnings.append('source integrity was not checked because quotation data path was not provided')
         return
-    source_path = relative if os.path.isabs(relative) else os.path.join(os.path.dirname(os.path.abspath(data_path)), relative)
     try:
-        with open(source_path, 'r', encoding='utf-8') as handle:
-            payload = json.load(handle)
+        payload, _ = read_query(relative, data_path)
     except (OSError, ValueError) as exc:
-        errors.append(f'Cannot read _meta.query_result_file: {source_path}: {exc}')
+        errors.append(f'Cannot read _meta.query_result_file: {relative}: {exc}')
         return
-    records = payload.get('services') if isinstance(payload, dict) else None
-    if isinstance(payload, dict) and payload.get('success') is False:
-        errors.append(
-            f'_meta.query_result_file reports failure: {payload.get("message") or "unknown error"}'
-        )
-    if not isinstance(records, list):
-        errors.append(f'_meta.query_result_file has no services list: {source_path}')
-        return
-
+    records = payload['services']
     by_code = {}
     duplicate_codes = set()
     for record in records:
@@ -430,6 +408,13 @@ def validate_source_data(data, data_path, services, errors, warnings):
         if record is None:
             errors.append(f'services[{index}].ai_code not found in query result: {ai_code}')
             continue
+        if service['note_mode'] == 'auto' and service['note'] != '—':
+            try:
+                text, alerts = summarize(record.get('服务内容') or '', service['note'], service['note_prefix'])
+                service['note'] = clean_text_field(text)
+                warnings.extend(f"{service['code']} {msg}" for msg in alerts)
+            except ValueError as exc:
+                errors.append(f"{service['code']} {exc}")
         expected_code = record.get('服务编码')
         if expected_code != service.get('code'):
             errors.append(
@@ -560,6 +545,9 @@ def validate_and_normalize_data(data, data_path=None):
     if discount > sum(service['price_int'] for service in services):
         errors.append('discount_amount cannot exceed subtotal')
     validate_source_data(data, data_path, services, errors, warnings)
+    for i, service in enumerate(services):
+        if not service['note']:
+            errors.append(f'services[{i}].note is required and must be non-empty text when automatic extraction fails')
     if errors:
         raise ValueError('Invalid quotation data:\n- ' + '\n- '.join(errors))
     return {

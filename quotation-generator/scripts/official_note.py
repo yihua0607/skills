@@ -19,6 +19,11 @@ import json
 import re
 import sys
 
+if __package__:
+    from .query_source import read_query
+else:
+    from query_source import read_query
+
 HEAD_END = '办理时间及流程'
 
 
@@ -50,7 +55,11 @@ def main(argv):
     args = argv[1:]
     as_json = '--json' in args
     codes = [a for a in args if not a.startswith('--')]
-    recs = json.load(open(path, encoding='utf-8')).get('services', [])
+    try:
+        recs = read_query(path, fresh=True)[0]['services']
+    except (OSError, ValueError) as exc:
+        print(f'❌ {exc}', file=sys.stderr)
+        return 2
     out = {}
     for rec in recs:
         code = rec.get('服务编码')

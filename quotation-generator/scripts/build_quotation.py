@@ -19,7 +19,9 @@ _SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SKILL_DIR not in sys.path:
     sys.path.insert(0, _SKILL_DIR)
 
+from scripts.query_source import checked_path, read_query
 from scripts.quotation_common import (
+    resolve_bank_account,
     calculate_amounts,
     format_price_int,
     format_price_vat,
@@ -79,11 +81,11 @@ def load_quotation_data(path):
     ext = os.path.splitext(data_path)[1].lower()
     if ext != '.json':
         raise ValueError('Unsupported data file type. Use .json.')
-    with open(data_path, 'r', encoding='utf-8') as f:
+    with open(checked_path(data_path), 'r', encoding='utf-8') as f:
         return json.load(f)
 
 
-from scripts.quotation_schema import validate_and_normalize_data, resolve_query_path
+from scripts.quotation_schema import validate_and_normalize_data
 
 def main():
 
@@ -142,12 +144,10 @@ def main():
     _codes_in_query = set()
     if _qrf_name:
         try:
-            _qp = os.path.join(os.path.dirname(os.path.abspath(args.data)), _qrf_name)
-            if os.path.exists(_qp):
-                with open(_qp, encoding='utf-8') as _fh:
-                    _codes_in_query = {str(x.get('服务编码')) for x in json.load(_fh).get('services') or []}
-        except Exception:
-            _codes_in_query = set()
+            _payload, _ = read_query(_qrf_name, args.data, fresh=True)
+            _codes_in_query = {str(x.get('服务编码')) for x in _payload['services']}
+        except (ValueError, OSError) as exc:
+            sys.exit(f'❌ 无法读取本单查询结果：{exc}')
     _no_aicode, _bad_official, _manual_ok = [], [], []
     # ── 同编码副本声明（2026-12-12）：唯一允许「官网编码但 ai_code 置空」的情形 ──
     _manual_rows = (raw_quotation.get('_meta') or {}).get('manual_rows')
@@ -156,10 +156,9 @@ def main():
     if _replica_ok:
         _sq = _manual_rows.get('source_query')
         if isinstance(_sq, str) and _sq.strip():
-            _sqp = resolve_query_path(_sq, args.data)
             try:
-                with open(_sqp, encoding='utf-8') as _fh:
-                    _replica_codes = {str(x.get('服务编码')) for x in json.load(_fh).get('services') or []}
+                _payload, _ = read_query(_sq, args.data, sample=True)
+                _replica_codes = {str(x.get('服务编码')) for x in _payload['services']}
                 _replica_ok = True
             except Exception:
                 _replica_ok = False
@@ -886,6 +885,10 @@ def main():
             file=sys.stderr,
         )
         sys.exit(2)
+    try:
+        selected_bank_lines = resolve_bank_account(entity_cfg, CURRENCY)
+    except ValueError as exc:
+        sys.exit(f'❌ {entity} 银行账户配置错误：{exc}')
     VAT_RATE = Decimal(str(entity_cfg['vat_rate']))
 
     vat_label_pct = vat_percent_label(VAT_RATE)
@@ -1316,8 +1319,6 @@ def main():
         ))
 
     # 第 7 条 — 银行账户信息（loaded from entity config）
-    bank_lines_by_currency = entity_cfg.get('bank_lines_by_currency', {})
-    selected_bank_lines = bank_lines_by_currency.get(CURRENCY, entity_cfg['bank_lines'])
 
     body_children.append(make_para(
         [make_run('7.所有款项汇到指定的银行账户，银行账户信息如下：', sz=SZ_BANK, bold=True)],

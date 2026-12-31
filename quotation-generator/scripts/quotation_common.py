@@ -301,6 +301,111 @@ def xml_safe_text(value):
     return ''.join(ch for ch in text if _is_xml_char(ch))
 
 
+def normalize_company_name(name):
+    """Normalize company name for comparison: treat '.' as a separator, collapse spaces.
+
+    Banks record the same legal name with the dot punctuated differently
+    ('PT. SHAN HAI MAP', 'PT.SHAN HAI MAP', 'PT SHAN HAI MAP'), and which one
+    appears in a given account's records is not ours to choose - the account
+    holder name printed on a quotation has to match the bank's own record or the
+    transfer gets rejected. So all three spellings must compare equal.
+
+    Deleting the dot is not enough: it glues the surrounding words together
+    ('PT.SHAN' -> 'PTSHAN') while a dot followed by a space leaves them apart
+    ('PT. SHAN' -> 'PT SHAN'). Replacing it with a space normalizes both.
+    """
+    if not name:
+        return ''
+    return re.sub(r'\s+', ' ', name.replace('.', ' ')).strip()
+
+
+def _strip_diacritics(text):
+    """Remove diacritical marks for fuzzy comparison (e.g. 'Ệ' → 'E')."""
+    import unicodedata
+    return ''.join(c for c in unicodedata.normalize('NFD', text)
+                   if unicodedata.category(c) != 'Mn')
+
+
+def company_names_match(name1, name2):
+    """Check if two company names refer to the same entity.
+
+    Tries progressively looser comparisons:
+    1. Dot-normalized (existing behavior)
+    2. Case-insensitive
+    3. Diacritic-insensitive (for Vietnamese etc.)
+    """
+    n1 = normalize_company_name(name1)
+    n2 = normalize_company_name(name2)
+    if n1 == n2:
+        return True
+    if n1.casefold() == n2.casefold():
+        return True
+    return _strip_diacritics(n1).casefold() == _strip_diacritics(n2).casefold()
+
+
+# A block can include several accounts (Singapore). Preserve every printed field,
+# including account labels, IBAN, branch and currency annotations.
+_ACCOUNT_LABEL = re.compile(
+    r'银行账号(?: No\. Rek)?|账户号码|账号|Account Number|Account No\.?|'
+    r'Multi-currency Account|SGD Current Account', re.I)
+_HOLDER_LABEL = re.compile(r'账户名称|账号名称(?: Atas Nama)?|开户名|户名|Beneficiary Name|Account Name', re.I)
+_BANK_LABEL = re.compile(r'银行名称(?: Nama Bank)?|开户行|开户银行|Beneficiary Bank|Bank Name', re.I)
+
+
+def bank_field(line):
+    """Normalize layout spaces without converting identifiers to numbers."""
+    label, _, value = re.sub(r'\s+', ' ', line.strip()).replace('：', ':').partition(':')
+    label, value = label.strip(), value.strip()
+    if _ACCOUNT_LABEL.fullmatch(label) or label.upper() == 'IBAN':
+        value = value.replace(' ', '')
+    return label, value
+
+
+def is_account_line(line):
+    label, value = bank_field(line)
+    return bool((_ACCOUNT_LABEL.fullmatch(label) or label.upper() == 'IBAN')
+                and re.search(r'[0-9]{5}', value))
+
+
+def resolve_bank_account(cfg, currency):
+    """Use only explicit currency assignments. Never fall back on a map miss."""
+    mapped = cfg.get('bank_lines_by_currency', {})
+    shared = cfg.get('bank_lines_currencies', [])
+    if not isinstance(mapped, dict) or not isinstance(shared, list):
+        raise ValueError('银行账户币种配置格式错误')
+    if currency not in cfg.get('allowed_currencies', ()):
+        raise ValueError(f'{currency} 不在主体允许的报价币种中')
+    if (currency in mapped) == (currency in shared):
+        raise ValueError(f'{currency} 银行账户未配置或重复指定')
+    block = mapped[currency] if currency in mapped else cfg.get('bank_lines')
+    if not isinstance(block, list) or not block or not all(isinstance(s, str) for s in block):
+        raise ValueError(f'{currency} 银行账户信息缺失')
+    fields = [bank_field(s) for s in block]
+    if any(not k or not v for k, v in fields):
+        raise ValueError(f'{currency} 银行字段为空')
+    holders = [v for k, v in fields if _HOLDER_LABEL.fullmatch(k)]
+    if not holders or not any(_BANK_LABEL.fullmatch(k) for k, v in fields):
+        raise ValueError(f'{currency} 缺少银行名称或收款户名')
+    holder = cfg.get('bank_holder_by_currency', {}).get(currency, cfg.get('company'))
+    if not holder or not company_names_match(holders[0], holder):
+        raise ValueError(f'{currency} 收款户名与主体配置不一致')
+    accounts = [(k, v) for k, v in fields if _ACCOUNT_LABEL.fullmatch(k)]
+    if not accounts or len(accounts) != len(set(k for k, _ in accounts)):
+        raise ValueError(f'{currency} 缺少银行账号或账号字段重复')
+    labels = cfg.get('bank_account_label_by_currency', {})
+    if (labels or len(accounts) > 1) and labels.get(currency) not in dict(accounts):
+        raise ValueError(f'{currency} 未指定有效的收款账号字段')
+    for label, value in accounts:
+        match = re.fullmatch(r'([0-9]+)(?:\(([A-Z]{3})\))?', value)
+        if not match or not match[1].strip('0') or match[2] not in (None, currency):
+            raise ValueError(f'{currency} 银行账号无效或币种标记不符')
+    swift = [v for k, v in fields if 'swift' in k.casefold()]
+    if (cfg.get('swift_policy') == 'required' and not swift) or (
+            cfg.get('swift_policy') == 'not_required' and swift):
+        raise ValueError(f'{currency} SWIFT 与配置策略不符')
+    return block
+
+
 def validate_entity_configs(raw):
     """Return cross-field configuration errors for all signing entities."""
     errors = []
@@ -315,10 +420,31 @@ def validate_entity_configs(raw):
         if swift_policy not in ('required', 'not_required'):
             errors.append(
                 f"Entity '{key}' swift_policy must be 'required' or 'not_required'")
+        allowed = cfg.get('allowed_currencies', [])
+        shared = cfg.get('bank_lines_currencies', [])
+        mapped = cfg.get('bank_lines_by_currency', {})
+        holders = cfg.get('bank_holder_by_currency', {})
+        labels = cfg.get('bank_account_label_by_currency', {})
+        if not (isinstance(labels, dict) and isinstance(allowed, list) and allowed and isinstance(shared, list)
+                and isinstance(mapped, dict) and isinstance(holders, dict)
+                and all(isinstance(c, str) for c in allowed + shared)
+                and all(isinstance(h, str) and h.strip() for h in [*holders.values(), *labels.values()])):
+            errors.append(f"Entity '{key}' invalid bank currency configuration")
+            continue
+        if set(shared + list(mapped) + list(holders) + list(labels)) - set(allowed) or len(shared) != len(set(shared)):
+            errors.append(f"Entity '{key}' invalid or duplicate bank currency declaration")
+        for currency in allowed:
+            try:
+                resolve_bank_account(cfg, currency)
+            except ValueError as exc:
+                errors.append(f"Entity '{key}' {exc}")
         variants = [('default', cfg.get('bank_lines', []))]
         variants.extend((currency, lines) for currency, lines in
                         cfg.get('bank_lines_by_currency', {}).items())
         for variant, lines in variants:
+            if not isinstance(lines, list):
+                errors.append(f"Entity '{key}' invalid bank lines for {variant}")
+                continue
             has_swift = any('swift' in str(line).casefold() for line in lines)
             if swift_policy == 'required' and not has_swift:
                 errors.append(f"Entity '{key}' account '{variant}' requires SWIFT but none is configured")

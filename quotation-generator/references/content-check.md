@@ -49,28 +49,13 @@ p = parse_content(record['服务内容'])   # record 来自本次 fetch 的 quer
 4. **正式 build 走副本（必须留痕）**：复制 `quotation.json` 为 `quotation_build.json`，删 `_meta.query_result_file`、把各行的 `ai_code` 置 `null`，**并给每一行加 `manual_reason: "同编码副本"`、在 `_meta.manual_rows` 声明 `{"scenario": "同编码副本", "source_query": "<完整查询结果文件名>"}`**（2026-12-12 起强制：没有这份声明，validate 会按「官网编码缺 aiCode」拒绝，build 退出码 4）——`source_query` 指向的完整查询结果必须真实存在且覆盖这些编码，它是这条例外的证据链。用它 build；`verify_quotation.py` 仍用完整 `quotation.json`（编码、金额都在成稿里，能正常比对）。
 5. 交付回复点明「这两行是同一编码的两个口径，客户二选一」，避免客户以为要付两次。
 
-## 本次 fetch 全部「已过期」、只能沿用归档查询结果时
+## 查询过期、失败或缺项
 
-整批编码都被 resolve 回「AI Code 已过期」时，不必改走 `quotation_build.json` 副本那条路，也能正常出单：
+只按[查询失败与补码](fetch-errors.md)处理。禁止把历史数据写进本次查询结果。没有有效编码时请用户补充，确属人工服务的行按人工行规则独立留痕。
 
-- 把归档 `queried_services.json` 里每条记录的 `查询aiCode` 原样填进对应行的 `ai_code`，`_meta.query_result_file` 指向这份（各条 `服务内容` 保持归档原文）。build 只出 `name/quantity/fees` 差异告警，`Done` 正常落稿——过期码只影响 resolve，`check_service_content` 比对的是存下来的 `服务内容` 文本。
-- 别把两条路混用：行里 `ai_code` 留空、而该 `code` 又出现在 `query_result_file` 里时，validate 能过、**build 却以「存在“官网服务但缺 aiCode”的行」退出码 4 停单**。要么填回归档 `查询aiCode`，要么整单走副本（副本里同时删掉 `query_result_file`）。
-- 同类归档条目**先挑 `服务内容` 最长的一条**：同一 `服务编码` 在各用户 `queried_services.json` 里可能有几十条存档，短的（一千字上下）常缺「交付文件 / 费用说明」小节，`parse` 给空清单 → 核对报「缺 0 条 / 多 N 条」，多出来的恰恰是照官网写对的那份。取法：全量扫 `/opt/data/*/quotation/**/queried_services.json`，同编码按 `len(服务内容)` 倒序挑最长的一条替换进本单，再 `parse` 落盘。判据：`deliverables` / `process` / `documents` 三者条数都 > 0；任一为 0 就是拿错条目，别删自己的条目去迁就。
+## 核对用户指定的原单资料
 
-## 一单里部分服务无 aiCode（实时行 + 产品页/归档兜底行混排）
-
-用户只报服务名、或某一行只有归档码可用时，`check_service_content.py` 会因「本次接口结果里没有这个编码」报退出码 1。处置分两步，两步都要做：
-
-1. **先单独核有 aiCode 的行**：从 `quotation.json` 复制出只含有 aiCode 行的 `check_rowN.json`（`_meta.query_result_file` 仍指向本次 `queried_services.json`），跑 `check_service_content.py --data …` 必须打印「核对通过」——证明实时那部分没抄错。
-2. **官网编码的兜底行不能靠 `manual_reason: 自定义行` 过关**：validate 会先要求补 `manual_reason`，可一旦带着官网产品编码（`SG0604` / `MY0309` 这类），build 只认两种情形——该行 `ai_code` 有值，或 `manual_reason: 同编码副本` + `_meta.manual_rows.source_query` 指向真实存在、且覆盖该编码的查询结果；否则仍以退出码 4 停单（「这是官网服务（有编码），必须用 aiCode 出单」）。所以过期码的兜底行**默认不进单**：只把本次有效码的行 build 成稿（`quotation_build.json` 副本那套只在整单都是无码人工行时用得上），交付回复里点名缺的那一行、附官网产品页标准价与「补码后合并的合计金额」，等用户给新码再补行。用户坚持先出全量时才走 `同编码副本` + `source_query` 指向含该 code 记录的归档 `queried_services.json` 这条留痕例外，并在回复里写明来源。
-
-**用户补回新码后**：用新码单独 fetch 一次，把它并进同一份 `queried_services.json`（其余行沿用本单已核过的记录），恢复该行与合计金额，重新 build 出同名覆盖的新文件并删掉前面那份缺行的版本（同一客户不留两份不同版本的报价单）；交付回复写明新合计（如「1,500 + 1,000 + 700 = 3,200 新币」）。
-
-兜底行哪些字段要补：`days` 取正文原文（写成 `17个工作日` 这类纯值只产生告警）；正文没给「流程」时按该服务的实际办理顺序写最少的 3 步（收集资料 → 递交/申报 → 取回执/批准函），交付回复里点明是依据官网说明整理。
-
-## 从历史存档块复刻时的清理（无 aiCode 的单）
-
-拿不到本次接口内容、只能沿用同编码历史块时（面议/自定义行、产品未上架），复刻后必须逐行清一遍，否则客户单里会留上一单的痕迹：
+用户明确指定的旧单只用于复刻或核对手改内容。不得作为本次官网查询结果。检查以下容易误带的内容：
 
 - **`fees.note` 里混着说明文字**：源块常把「中低风险经营范围…已激活的标准证书」「如有一种以上变更类型，费用按收费最高的项目计算」这类说明塞进 `fees.note`，`verify_quotation.py` 会把它们当「费用明细有多余服务」告警。处理：`fees.pop('note')`，其中有用的口径改写到**该行 `note` 或顶层 `notes`**。
 - **订单专属文案**：`本次变更内容：增加经营范围 09900。`、`原报价 Rp 125,000,000。` 之类属于上一单或跨币种解释，人民币/印尼盾同币种单里出现会让客户看不懂。用正则删掉，删后顺手修标点（`，。`→`。`、连续 `。`）——删句子最容易留下双句号。

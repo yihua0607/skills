@@ -18,6 +18,7 @@ Checks:
   8. Footer page-number fields (PAGE/NUMPAGES) live in the footer paragraph, not a text box
 """
 import argparse, zipfile, os, sys, re, json, tempfile, shutil
+from collections import Counter
 from decimal import Decimal
 from xml.etree import ElementTree as ET
 
@@ -28,7 +29,9 @@ if SKILL_DIR not in sys.path:
     sys.path.insert(0, SKILL_DIR)
 
 from scripts.sync_payment_terms import extract_payment_terms, check_payment_terms_reasonableness
+from scripts.query_source import checked_path
 from scripts.quotation_common import (
+    resolve_bank_account, bank_field, is_account_line, company_names_match, normalize_company_name,
     load_entity_config_with_meta,
     calculate_amounts,
     currency_has_decimals,
@@ -51,48 +54,6 @@ WPS = '{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}'
 
 def w(tag):
     return f'{{{W}}}{tag}'
-
-
-def normalize_company_name(name):
-    """Normalize company name for comparison: treat '.' as a separator, collapse spaces.
-
-    Banks record the same legal name with the dot punctuated differently
-    ('PT. SHAN HAI MAP', 'PT.SHAN HAI MAP', 'PT SHAN HAI MAP'), and which one
-    appears in a given account's records is not ours to choose - the account
-    holder name printed on a quotation has to match the bank's own record or the
-    transfer gets rejected. So all three spellings must compare equal.
-
-    Deleting the dot is not enough: it glues the surrounding words together
-    ('PT.SHAN' -> 'PTSHAN') while a dot followed by a space leaves them apart
-    ('PT. SHAN' -> 'PT SHAN'). Replacing it with a space normalizes both.
-    """
-    if not name:
-        return ''
-    return re.sub(r'\s+', ' ', name.replace('.', ' ')).strip()
-
-
-def _strip_diacritics(text):
-    """Remove diacritical marks for fuzzy comparison (e.g. 'Ệ' → 'E')."""
-    import unicodedata
-    return ''.join(c for c in unicodedata.normalize('NFD', text)
-                   if unicodedata.category(c) != 'Mn')
-
-
-def company_names_match(name1, name2):
-    """Check if two company names refer to the same entity.
-
-    Tries progressively looser comparisons:
-    1. Dot-normalized (existing behavior)
-    2. Case-insensitive
-    3. Diacritic-insensitive (for Vietnamese etc.)
-    """
-    n1 = normalize_company_name(name1)
-    n2 = normalize_company_name(name2)
-    if n1 == n2:
-        return True
-    if n1.casefold() == n2.casefold():
-        return True
-    return _strip_diacritics(n1).casefold() == _strip_diacritics(n2).casefold()
 
 
 def extract_paragraph_texts(root):
@@ -247,6 +208,33 @@ def find_bank_info_section(paragraph_texts):
                 break
             bank_lines.append(text)
     return bank_lines
+
+
+def check_bank_block(paragraph_texts, cfg, currency):
+    """Compare the printed block with the requested entity and currency."""
+    try:
+        expected = resolve_bank_account(cfg, currency)
+    except ValueError as exc:
+        return [str(exc)]
+    texts = [s for _, s in paragraph_texts]
+    if sum('所有款项汇到' in s for s in texts) != 1:
+        return ['银行账户信息段缺失或重复']
+    actual = find_bank_info_section(paragraph_texts)
+    if not actual:
+        return ['银行账户信息为空']
+    # Keep duplicates visible. Never parse identifiers as numbers or match substrings.
+    differences = []
+    required = Counter(map(bank_field, expected))
+    printed = Counter(map(bank_field, actual))
+    for label, _ in sorted(required - printed):
+        differences.append(f'{currency} 银行字段缺失或不符：{label}')
+    if len(actual) > len(expected):
+        differences.append('存在额外银行字段或重复账户')
+    start = next(i for i, s in enumerate(texts) if '所有款项汇到' in s)
+    outside = texts[:start] + texts[start+1+len(actual):]
+    if any(is_account_line(s) for s in outside):
+        differences.append('指定银行信息段外出现额外收款账号')
+    return differences
 
 
 def extract_company_from_bank(bank_lines):
@@ -746,7 +734,7 @@ def load_data_for_verify(data_path):
     if not data_path:
         return None, []
     try:
-        with open(data_path, 'r', encoding='utf-8') as f:
+        with open(checked_path(data_path), 'r', encoding='utf-8') as f:
             return json.load(f), []
     except Exception as exc:
         return None, [f"Cannot read data file: {exc}"]
@@ -756,7 +744,7 @@ def cross_check_with_data(document_amounts, data_path, currency):
     """Cross-check document amounts with input data file."""
     issues = []
     try:
-        with open(data_path, 'r', encoding='utf-8') as f:
+        with open(checked_path(data_path), 'r', encoding='utf-8') as f:
             raw_data = json.load(f)
         data = validate_and_normalize_data(raw_data, data_path=data_path)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
@@ -952,31 +940,26 @@ def main():
         print(f"银行公司名: {bank_company}")
         print(f"银行地址: {bank_address}")
 
-        # Bank account company is the authoritative signing-entity anchor.
-        if detected_entity and bank_company:
-            cfg_company = entity_config.get(detected_entity, {}).get('company')
-            if cfg_company and not company_names_match(bank_company, cfg_company):
-                print(f"❌ 银行公司名 '{bank_company}' 与配置 '{cfg_company}' 不一致")
-                all_issues.append(f"银行公司名 '{bank_company}' ≠ 配置 '{cfg_company}' (entity={detected_entity})")
-            elif cfg_company:
-                print(f"✅ 银行公司名与配置一致 (entity={detected_entity})")
-
-        # ── 2. Signature company vs bank company ──
-        sig_company = extract_signature_company(tables, entity_config)
-        if sig_company:
-            print(f"签名公司名: {sig_company}")
-            if bank_company:
-                if company_names_match(sig_company, bank_company):
-                    print("✅ 签名公司名与银行公司名一致")
-                else:
-                    print(f"❌ 签名公司名 '{sig_company}' 与银行 '{bank_company}' 不一致")
-                    all_issues.append(f"签名公司名 '{sig_company}' ≠ 银行 '{bank_company}'")
-            else:
-                print("❌ 银行信息中未找到公司名，无法核对签名公司名")
-                all_issues.append("银行信息中未找到公司名，无法核对签名公司名")
+        # The supplied entity/data are authoritative, not a potentially edited account.
+        bank_key = cli_entity or meta_entity or actual_entity
+        bank_cfg = entity_config.get(bank_key)
+        if not bank_cfg:
+            all_issues.append('无法确定签约主体，不能验证收款账户')
         else:
-            print("❌ 未在签名区域找到签名公司名")
+            bank_currency = expected_currency or doc_currency
+            problems = check_bank_block(para_texts, bank_cfg, bank_currency)
+            all_issues.extend(problems)
+            if not problems:
+                print(f"✅ {bank_key} / {bank_currency} 收款账户与配置逐项一致")
+
+        # The configured bank holder can differ from the registered signature.
+        sig_company = extract_signature_company(tables, entity_config)
+        if not sig_company:
             all_issues.append("未在签名区域找到签名公司名")
+        elif bank_cfg and not company_names_match(sig_company, bank_cfg['company']):
+            all_issues.append("签名公司名与银行账户所属签约主体不一致")
+        else:
+            print(f"签名公司名: {sig_company}")
 
         # ── 3. Service name coverage ──
         doc_service_names = extract_service_names_from_table(
@@ -989,6 +972,16 @@ def main():
             def matrix(tbl):
                 return [tuple(''.join(t.text or '' for t in cell.iter(w('t'))).strip()
                               for cell in row.findall(w('tc'))) for row in tbl.findall(w('tr'))]
+            if data_for_verify and tables:
+                try:
+                    normalized = validate_and_normalize_data(data_for_verify, data_path=data_path)
+                    price_rows = matrix(tables[0])[1:]
+                    for i, row in enumerate(normalized['services']):
+                        actual = price_rows[i] if i < len(price_rows) else ()
+                        if len(actual) < 5 or ''.join(actual[4].split()) != ''.join(row['note'].split()):
+                            all_issues.append(f"第{i+1}项 {row['code']} 服务内容备注与预检结果不一致")
+                except ValueError as exc:
+                    all_issues.append(f'备注校验失败：{exc}')
             compact = len(tables) >= 4 and matrix(tables[1])[:1] == [FEE_HEADER]
             offset = int(compact)
             process_names = set(extract_names_from_table_column(tables, 1+offset, 1))

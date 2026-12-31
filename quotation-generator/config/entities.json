@@ -153,6 +153,11 @@
       "银行账号：545800133641",
       "国际银行代码 Swift Code：NISPIDJA",
       "分行地址：Jl. Prof.Dr.Satrio No 25, Jakarta Selatan 12940, Indonesia"
+    ],
+    "bank_lines_currencies": [
+      "IDR",
+      "RMB",
+      "USD"
     ]
   },
   "beijing": {
@@ -190,6 +195,10 @@
       "开户银行：华夏银行(北京学院路华夏银行支行)",
       "银行账号：10242000000049937",
       "地址：北京市海淀区西四环北路158号1幢3层3-65"
+    ],
+    "bank_lines_currencies": [
+      "RMB",
+      "USD"
     ]
   },
   "xian": {
@@ -226,6 +235,10 @@
       "联行开户银行：1047 9100 5904",
       "国际银行代码 SWIFT CODE：BKCHCNBJ620",
       "地址：陕西省西安市高新区科技路林凯国际大厦15层01-03室"
+    ],
+    "bank_lines_currencies": [
+      "RMB",
+      "USD"
     ]
   },
   "shenzhen": {
@@ -262,6 +275,10 @@
       "联行开户银行：104584002687",
       "国际银行代码 SWIFT CODE：BKCHCNBJ45A",
       "地址：深圳市南山区招商街道南海大道1048号海翔广场717室"
+    ],
+    "bank_lines_currencies": [
+      "RMB",
+      "USD"
     ]
   },
   "shanghai": {
@@ -299,6 +316,10 @@
       "行号：104290020130",
       "SWIFT CODE：BKCHCNBJ300",
       "地址：上海市青浦区虹桥LM世界中心L3-B栋 305A"
+    ],
+    "bank_lines_currencies": [
+      "RMB",
+      "USD"
     ]
   },
   "shanghai_new": {
@@ -336,6 +357,10 @@
       "开户银行：中国银行股份有限公司上海市虹桥会展中心支行",
       "行号：104290020130",
       "SWIFT CODE：BKCHCNBJ300"
+    ],
+    "bank_lines_currencies": [
+      "RMB",
+      "USD"
     ]
   },
   "singapore": {
@@ -377,7 +402,17 @@
       "OCBC Branch Code: First 3 digits of your account number",
       "Multi-currency Account: 687482901201",
       "SGD Current Account: 701714438001"
-    ]
+    ],
+    "bank_lines_currencies": [
+      "SGD",
+      "RMB",
+      "USD"
+    ],
+    "bank_account_label_by_currency": {
+      "SGD": "SGD Current Account",
+      "RMB": "Multi-currency Account",
+      "USD": "Multi-currency Account"
+    }
   },
   "deyin": {
     "template": "deyin",
@@ -512,6 +547,10 @@
         "账号名称 Atas Nama：FIRMA HUKUM SEA",
         "可收币种 Mata Uang：印尼盾 IDR / 人民币 RMB / 美元 USD"
       ]
+    },
+    "bank_holder_by_currency": {
+      "USD": "FIRMA HUKUM SEA",
+      "RMB": "FIRMA HUKUM SEA"
     }
   },
   "stc": {
@@ -633,6 +672,11 @@
       "Beneficiary Bank Address: 9/9 Central Plaza Tower, 5 Floor, Room 512-513, Rama9 rd Huaykhwang, HuayKwang BKK 10310",
       "Beneficiary Bank Swift Code: KASITHBK",
       "Account Number: 1931179981"
+    ],
+    "bank_lines_currencies": [
+      "THB",
+      "RMB",
+      "USD"
     ]
   },
   "vietnam": {
@@ -806,6 +850,11 @@
       "Branch: KL MAIN",
       "Swift code: OCBCMYKL",
       "Bank Address: INFINITY TOWER, JALAN SS 6/3, KELANA JAYA, 47301 PETALING JAYA SELANGOR MALAYSIA"
+    ],
+    "bank_lines_currencies": [
+      "MYR",
+      "RMB",
+      "USD"
     ]
   }
 }

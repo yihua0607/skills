@@ -26,6 +26,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+from scripts.query_source import checked_path, read_query
 from scripts.check_service_content import parse as parse_content  # noqa: E402
 
 
@@ -56,16 +57,20 @@ def main():
     a = ap.parse_args()
 
     w = os.path.abspath(a.workdir)
-    data = json.load(open(os.path.join(w, 'quotation.json'), encoding='utf-8'))
-    records = json.load(open(os.path.join(w, 'queried_services.json'), encoding='utf-8'))['services']
+    main_file = checked_path(os.path.join(w, 'quotation.json'))
+    with main_file.open(encoding='utf-8') as f:
+        data = json.load(f)
+    query, stamp = read_query('queried_services.json', main_file, fresh=True)
+    records = query['services']
     checker = os.path.join(HERE, 'check_service_content.py')
 
     failed = []
     for i, row in enumerate(data['services'], 1):
         rec = find_record(row, records)
         qf, cf = f'q_row{i:02d}.json', f'check_row{i:02d}.json'
-        json.dump({'services': [rec]}, open(os.path.join(w, qf), 'w', encoding='utf-8'),
-                  ensure_ascii=False, indent=2)
+        with checked_path(os.path.join(w, qf)).open('w', encoding='utf-8') as out:
+            json.dump(dict(query, services=[rec]), out, ensure_ascii=False, indent=2)
+        os.utime(os.path.join(w, qf), (stamp, stamp))
         one = json.loads(json.dumps(data))
         one['services'] = [row]
         one.setdefault('_meta', {})['query_result_file'] = qf

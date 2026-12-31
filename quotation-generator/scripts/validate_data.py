@@ -23,7 +23,9 @@ _SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SKILL_DIR not in sys.path:
     sys.path.insert(0, _SKILL_DIR)
 
+from scripts.query_source import checked_path
 from scripts.quotation_common import (
+    resolve_bank_account,
     calculate_amounts,
     format_price_int,
     format_price_vat,
@@ -94,6 +96,12 @@ def validate_quotation_data(data, entity_key, entity_config, universal_excludes=
             errors.append(
                 f'_meta.target_currency ({currency}) is not allowed for --entity ({entity_key}); '
                 f'allowed: {", ".join(allowed_currencies)}')
+
+    if currency in entity_cfg.get('allowed_currencies', []):
+        try:
+            resolve_bank_account(entity_cfg, currency)
+        except ValueError as exc:
+            errors.append(f'{entity_key} 银行账户配置错误：{exc}')
 
     # ── 预扣税只支持配了 withholding_tax_rate 的主体 ──
     # 未配置的主体写 true 时，build 会静默按不扣税生成（报价单不会出现预扣税行），
@@ -207,7 +215,7 @@ def main():
         sys.exit(1)
 
     try:
-        with open(data_path, 'r', encoding='utf-8') as f:
+        with open(checked_path(data_path), 'r', encoding='utf-8') as f:
             data = json.load(f)
     except Exception as exc:
         print(f"❌ Cannot parse JSON: {exc}", file=sys.stderr)
